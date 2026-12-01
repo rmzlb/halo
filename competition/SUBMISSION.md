@@ -5,41 +5,32 @@ update this file in the same commit as the manifest, and state no number here th
 
 ## Track
 
-- Track: <!-- for example opt-gemma or ft-gpt-oss -->
-- Model: <!-- its Hub ID, for example openai/gpt-oss-20b: the same value as extra.model in submission.yaml -->
-- Category (optimization tracks): <!-- data-processing | tokenization | sft-step-time | async-rl | weight-sync | other -->
-- Reference row (optimization tracks): <!-- the row ID, the same value as extra.reference_row in submission.yaml -->
-- Best-use tracks: <!-- modal, baseten, nebius, openrouter, firecrawl, lovable, white-circle, or none -->
-- Team lead: <!-- @github-handle -->
-- Branch of the public fork that holds the final code: <!-- for example work -->
+- Track: `ft-gemma`
+- Model: `google/gemma-4-26B-A4B-it`
+- Best-use tracks: `white-circle`, `modal`
+- Team lead: `@rmzlb`
+- Branch of the public fork that holds the final code: `work`
 
 ## What changed and why
 
-<!-- Three to six sentences: what you changed, where in Halo, and why it is better. -->
+ClinGuard-RL post-trains `google/gemma-4-26B-A4B-it` with Halo (SFT + Async Environmental GRPO with White Circle safety policies) on a 100% synthetic, clean-room multi-turn dental front-desk environment. The model learns to recover mis-transcribed patient identities under speech-to-text noise (homophone names, digit/date confusions) without breaking Zero Directory Oracle privacy (zero dossier-existence disclosures, zero false links, identical behavior across matched `record_exists=true/false` pairs). Work is currently in progress; the synthetic environment, offline evaluation harness, and training recipes will land in upcoming commits on `work`.
 
 ## Result
 
-<!-- The headline number without and with your change, the unit, and the conditions that fix it: GPU type and
-count, model, sequence length, batch size, seed, repeats. Then one line per measured point, slowdowns included. -->
+Pending controlled evaluation across 3 seeds on the frozen synthetic holdout (comparing deterministic baseline, prompted base model, SFT, GRPO without White Circle, and GRPO with White Circle).
 
 ## How to reproduce
 
-```bash
-# the one command from run.command in submission.yaml
-```
-
-<!-- GPUs it needs, the GPU type you measured on, and how many minutes it takes. -->
+Pending integration of `clinguard/` and the single offline 3-seed `eval_command`.
 
 ## What it builds on
 
-<!-- Anyone else's published work you reused, with links, or "nothing". The same entries as builds_on. -->
+Nothing beyond `whitecircle/halo` (`37fee13fca39a47b7ee4d3b357ec468f66b514ff`) and `google/gemma-4-26B-A4B-it`.
 
 ## Limits
 
-<!-- Where it does not help, what it costs, what you did not test. -->
+Pending full GPU evaluation.
 
 ## Acknowledgment
 
-<!-- Filled once per participant, after reading the Competition Terms and the README of this branch. -->
-
-- Rules read and accepted by: <!-- @github-handle, YYYY-MM-DD -->
+- Rules read and accepted by: `@rmzlb`, 2026-12-01
