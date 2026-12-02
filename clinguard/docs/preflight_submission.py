@@ -60,7 +60,7 @@ X_POST = re.compile(r"https://x\.com/\w+/status/\d+")
 NOTE_PATTERNS = (
     ("internal note marker", re.compile(r"\b(?:TO[D]O|FIX[M]E|X[X]X|HA[C]K)\b")),
     ("internal working note", re.compile(r"\b(?:ja[l]on|chanti[e]r|co-research[e]r)\b", re.IGNORECASE)),
-    ("local path", re.compile(r"/home/[a-z_][\w.-]*/|/Users/[A-Za-z][\w.-]*/|\b[A-Za-z]:\\Users\\")),
+    ("local path", secret_patterns.LOCAL_PATH),
     ("agent session path", re.compile(r"\.claude[/]projects|\.codex[/]sessions")),
 )
 

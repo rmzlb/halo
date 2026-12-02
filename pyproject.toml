@@ -194,6 +194,7 @@ ignore = [
 "clinguard/docs/preflight_submission.py" = ["T20"]
 "clinguard/docs/export_hf_dataset.py" = ["T20"]
 "clinguard/docs/scrub_trajectories.py" = ["T20"]
+"clinguard/docs/error_analysis.py" = ["T20"]
 "clinguard/eval/leak_check.py" = ["T20"]
 "clinguard/specs/model_check.py" = ["T20"]
 "clinguard/specs/conformance.py" = ["T20"]

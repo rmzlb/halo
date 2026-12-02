@@ -5,7 +5,8 @@ start (`risk-...` is not an `sk-` key). A private key matches from its BEGIN lin
 encrypted key included, or without an END line through its base64 body, newlines raw or JSON-escaped (once or more), so
 a key pasted into a log is removed whole. Values of this environment's credential variables (a name ending in TOKEN,
 API_KEY, SECRET, PASSWORD or ACCESS_KEY, at least 16 characters) are literal patterns too. A finding is reported by its
-label, never by its value. Stdlib only.
+label, never by its value. LOCAL_PATH is a home directory path (Linux, macOS, Windows), which no published file
+holds. Stdlib only.
 """
 
 from __future__ import annotations
@@ -33,6 +34,7 @@ PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
         re.compile(rf"{KEY_BEGIN}(?:[\s\S]{{0,{MAX_KEY_CHARS}}}?{KEY_END}|(?:[A-Za-z0-9+/=\s]|\\+[nr])*)"),
     ),
 )
+LOCAL_PATH = re.compile(r"/home/[a-z_][\w.-]*/|/Users/[A-Za-z][\w.-]*/|\b[A-Za-z]:\\Users\\")
 CREDENTIAL_VARIABLE = re.compile(r"(?:TOKEN|API_KEY|SECRET|PASSWORD|ACCESS_KEY)$")
 MIN_ENVIRONMENT_VALUE = 16
 
