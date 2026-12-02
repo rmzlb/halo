@@ -32,11 +32,17 @@ Measured on the frozen holdout (`500` scenarios × `3` seeds = `1,500` episodes,
 
 ## How to reproduce
 
-Single offline evaluation command (auto-detects PEFT adapters via `adapter_config.json`, verifying both locks):
+Single offline evaluation command (auto-detects PEFT adapters via `adapter_config.json`, verifying both locks; verified anonymously with `unset HF_TOKEN` and an empty `HF_HOME` cache in 192 s on 1 × RTX PRO 6000):
 
 ```bash
-bash clinguard/eval/eval_command.sh --model <MODEL_OR_ADAPTER> --out <OUT_DIR>
+bash clinguard/eval/eval_command.sh --model rmzlb/clinguard-rl-gemma4-26b-a4b --out <OUT_DIR>
 ```
+
+Public Hugging Face artifacts:
+- Stage-2 `ClinGuard-RL` adapter: `https://huggingface.co/rmzlb/clinguard-rl-gemma4-26b-a4b`
+- Stage-1 merged SFT base: `https://huggingface.co/rmzlb/clinguard-rl-gemma4-26b-a4b-sft`
+- Clean-room synthetic dataset: `https://huggingface.co/datasets/rmzlb/clinguard-rl-dataset`
+- Interactive writeup Space: `https://huggingface.co/spaces/rmzlb/clinguard-rl`
 
 Training (on RTX 6000 PRO / SM120, export `HALO_FLEX_SLIDING=0`): Stage 1 `scripts/training/sft.py clinguard/configs/sft_gemma4_lora.yaml`, merge with `scripts/after_training/merge_peft_adapters.py --streaming`, then Stage 2 `clinguard/env/train_clinguard.py clinguard/configs/grpo_gemma4_env_whitecircle.yaml` (`seed=42`). Stage 2 ships as a LoRA adapter over the merged Stage 1 base because `bf16` folding zeroes 96.8% of the `4e-6` Stage 2 RL updates.
 

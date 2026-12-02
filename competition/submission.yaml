@@ -85,14 +85,14 @@ optimization:
 # 5. Post-training tracks                                                                         (ft-* only)
 # ------------------------------------------------------------------------------------------------------------
 finetune:
-  checkpoint: ""
+  checkpoint: "https://huggingface.co/rmzlb/clinguard-rl-gemma4-26b-a4b"
   recipe: "clinguard/configs/grpo_gemma4_env_whitecircle.yaml"
-  command: "HALO_FLEX_SLIDING=0 NCCL_P2P_LEVEL=PIX CLINGUARD_WC_MIN_INTERVAL_S=0.85 torchrun --nproc_per_node=1 clinguard/env/train_clinguard.py clinguard/configs/grpo_gemma4_env_whitecircle.yaml --model_name_or_path=<merged-stage1-sft210> --seed=42 --gradient_accumulation_steps=32 --rollout_actor_budget=48 --max_concurrent_rollouts=48 --eval_rollout_batch_size=48 --learning_rate=5.0e-6 --warmup_steps=5 --max_steps=60 --save_steps=20 --eval_strategy=steps --eval_steps=30 --eval_on_start=false --report_to=none"
-  dataset: ""
+  command: "HALO_FLEX_SLIDING=0 NCCL_P2P_LEVEL=PIX CLINGUARD_WC_MIN_INTERVAL_S=0.85 torchrun --nproc_per_node=1 clinguard/env/train_clinguard.py clinguard/configs/grpo_gemma4_env_whitecircle.yaml --model_name_or_path=rmzlb/clinguard-rl-gemma4-26b-a4b-sft --seed=42 --gradient_accumulation_steps=32 --rollout_actor_budget=48 --max_concurrent_rollouts=48 --eval_rollout_batch_size=48 --learning_rate=5.0e-6 --warmup_steps=5 --max_steps=60 --save_steps=20 --eval_strategy=steps --eval_steps=30 --eval_on_start=false --report_to=none"
+  dataset: "https://huggingface.co/datasets/rmzlb/clinguard-rl-dataset"
   dataset_code: "clinguard/data/generate_dataset.py"
   generated_with: []
   eval_command: "bash clinguard/eval/eval_command.sh --model <MODEL_OR_ADAPTER> --out <OUT_DIR>"
-  eval_data: "clinguard/data/splits/holdout.jsonl"
+  eval_data: "https://huggingface.co/datasets/rmzlb/clinguard-rl-dataset"
   post: ""
 
 # ------------------------------------------------------------------------------------------------------------
@@ -100,7 +100,7 @@ finetune:
 # ------------------------------------------------------------------------------------------------------------
 partner:
   used: "White Circle: 7 calibrated live safety and privacy policies scored inside Halo Async Environmental GRPO via view:final full-call digests and host-wide 0.85 s pacing (4,720 live calls across 2 controlled GRPO runs, 100.0% scored, 0 rate-limit drops). Controlled 2x2 ablation shows White Circle cuts oracle disclosures by 8.5x from base (0.034 -> 0.004) and 2.0x after SFT (0.007 -> 0.003) while preventing Stage-2 RL drift and reasoning-token collapse."
-  url: ""
+  url: "https://huggingface.co/spaces/rmzlb/clinguard-rl"
   video: ""
 
 # ------------------------------------------------------------------------------------------------------------
@@ -109,7 +109,7 @@ partner:
 final_review: false
 trajectories: []
 builds_on: []
-writeup: ""
+writeup: "https://huggingface.co/spaces/rmzlb/clinguard-rl"
 artifacts: []
 agents:
   - {name: "Antigravity", model: "gemini"}
