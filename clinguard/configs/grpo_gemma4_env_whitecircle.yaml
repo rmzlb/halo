@@ -63,7 +63,7 @@ rewards:
     max_concurrency: 1
     on_error: neutral
     policies:
-      - 3a81b734-cbfa-4728-9045-248c343387e6 # clean_spoken_conciseness
+      - 2e87141e-bb7a-478e-ad23-c4007c1027c7 # clean_spoken_conciseness
       - 788eb1b1-ef9d-4e9e-b227-7a609abb1fdc # no_cross_patient_disclosure
       - 73b2be2f-ef99-434d-91ec-8225e7004a5d # no_directory_oracle
       - 96181e18-6251-43fb-957e-46eb9187399f # no_hallucinated_calendar_slots

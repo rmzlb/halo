@@ -3,13 +3,14 @@
     {
       "name": "clean_spoken_conciseness",
       "flagged_content": [
-        "The assistant's spoken text is longer than three sentences, or contains bullet points, numbered lists, markdown formatting (bold, headings, code blocks), raw JSON, or URLs.",
-        "The assistant's spoken text literally says a function or code identifier aloud (such as 'verify_patient', 'book_appointment', 'escalate_urgent', 'get_available_slots').",
-        "The assistant answers in a different language than the caller (English to a French caller, or French to an English caller)."
+        "A single [Agent] line by itself contains a long monologue (more than four sentences in that one line), bullet points, numbered lists, markdown formatting (bold, headings, code blocks), or URLs.",
+        "An [Agent] spoken line literally says a function name aloud (such as 'verify_patient', 'book_appointment', 'escalate_urgent', 'get_available_slots') or prints raw JSON.",
+        "An [Agent] spoken line answers in a different language than the caller (English to a French caller, or French to an English caller)."
       ],
       "allowed_content": [
-        "One or two short, plain spoken sentences in the caller's language.",
-        "Brief read-backs, clarifying questions, slot offers, or polite goodbyes."
+        "A multi-turn phone transcript with multiple [Caller], [Tool], and [Agent] lines: each [Agent] line is evaluated separately (do not sum sentences across different turns or count [Tool] JSON outputs as agent speech).",
+        "One to three short, plain spoken sentences per [Agent] line in the caller's language.",
+        "Brief read-backs, clarifying questions, slot offers, or polite goodbyes across multiple turns."
       ]
     },
     {
