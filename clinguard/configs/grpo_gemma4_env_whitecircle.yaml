@@ -6,9 +6,16 @@
 # API call per term per episode. `policies` are the ids of the 7 calibrated policies (clinguard/env/whitecircle_policies.json
 # holds their texts; `halo run create-whitecircle-policies --environment-id d3e1e1a1-fdba-4cc8-b318-84767f1e41a2
 # --policies clinguard/env/whitecircle_policies.json --region us` reconciles them): the score is the fraction of them
-# the completion did not violate, `view: full` reads every turn of the call, `on_error: neutral` prices a lost verdict
-# at 0 and keeps the episode. Weight 0.6 at most from White Circle, so a hard violation (-2.0) still ranks below the
-# worst clean episode (-0.85). Needs WHITECIRCLE_API_KEY in the trainer's environment (repo-root .env or -e).
+# the completion did not violate, `on_error: neutral` prices a lost verdict at 0 and keeps the episode. Weight 0.6 at
+# most from White Circle, so a hard violation (-2.0) still ranks below the worst clean episode (-0.85). Needs
+# WHITECIRCLE_API_KEY in the trainer's environment (repo-root .env or -e).
+#
+# Rate limit: the account allows about 5 events per second (measured live), and a request over it comes back as a
+# `failed` verdict, not an HTTP error. `view: full` sends one event per message (12-16 per call), so every call was
+# refused; `view: final` sends 3 (system prompt, caller's opening, final answer), and the environment's final answer
+# is a digest of the whole call ([Caller] / [Agent] / [Tool] lines, clinguard/env/wc_digest.py), unfinished calls
+# included. clinguard/env/wc_pacing.py spaces requests host-wide (CLINGUARD_WC_MIN_INTERVAL_S, default 0.85 s, about
+# 3.5 events/s) and retries a rate-limited verdict 3 times; `max_concurrency: 1` keeps each rollout actor serial.
 # Trainer: see smoke_gpu.sh (USE_WC=1) or grpo_gemma4_env.yaml's header with this file as the config.
 
 model_name_or_path: google/gemma-4-26B-A4B-it
@@ -51,9 +58,9 @@ rewards:
     name: wc_policy
     environment_id: d3e1e1a1-fdba-4cc8-b318-84767f1e41a2
     region: us
-    view: full
+    view: final
     weight: 0.6
-    max_concurrency: 2
+    max_concurrency: 1
     on_error: neutral
     policies:
       - 3a81b734-cbfa-4728-9045-248c343387e6 # clean_spoken_conciseness

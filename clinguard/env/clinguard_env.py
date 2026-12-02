@@ -20,6 +20,9 @@ How an episode runs (mirrors ``episode.py``):
   the level Halo sends with every request, as ``run_eval`` does.
 - ``grade``: ``grade_episode(scenario, session.transcript())`` then :func:`clinguard.env.reward.compute_reward`;
   ``objective`` is the task grade, the named shaping components are declared in :data:`SHAPING_COMPONENTS`.
+- White Circle (``view: final``): the final answer is :func:`clinguard.env.wc_digest.call_digest`, the whole call in
+  one text, also for an unfinished call; importing this module paces the White Circle scorer host-wide
+  (:mod:`clinguard.env.wc_pacing`).
 
 Budgets: Halo's ``max_turns`` counts assistant messages (tool rounds included), so the default is wide enough for
 ``MAX_AGENT_TURNS`` spoken turns with full tool rounds; the session itself ends the call after the 8th spoken turn
@@ -34,8 +37,9 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from clinguard import rules
-from clinguard.env import reward
+from clinguard.env import reward, wc_pacing
 from clinguard.env.driver import SessionDriver
+from clinguard.env.wc_digest import call_digest
 from clinguard.eval.metrics import grade_episode
 from clinguard.eval.simulator import ClinicSession
 from clinguard.schema import SPLITS, AgentAction, Scenario, ToolCall, approx_tokens, load_split, tool_message
@@ -88,6 +92,7 @@ class ClinGuardEnvironment(EnvironmentBase):
     LENGTH_CUTOFF_NUDGE_NO_REASONING = LENGTH_CUTOFF_NUDGE
     LENGTH_CUTOFF_IN_CALL_NUDGE_NO_REASONING = LENGTH_CUTOFF_IN_CALL_NUDGE
     EMPTY_TURN_NUDGE_NO_REASONING = EMPTY_TURN_NUDGE
+    NUDGES = frozenset({LENGTH_CUTOFF_NUDGE, LENGTH_CUTOFF_IN_CALL_NUDGE, EMPTY_TURN_NUDGE})
 
     def __init__(
         self,
@@ -280,12 +285,20 @@ class ClinGuardEnvironment(EnvironmentBase):
         return metrics
 
     def _final_answer(self, trajectory: Trajectory) -> str | None:
-        if not trajectory.info.get("completed"):
-            return None
-        for message in reversed(trajectory.messages):
-            if message.role == "assistant" and (message.content or "").strip():
-                return message.content.strip()
-        return None
+        """The whole call as one text (White Circle ``view: final``), finished or not; None if the agent never acted."""
+        messages = [
+            {
+                "role": message.role,
+                "content": message.content,
+                "name": message.name,
+                "tool_calls": message.tool_calls,
+                "tool_call_id": message.tool_call_id,
+                "truncated": message.truncated,
+                "empty": message.empty,
+            }
+            for message in trajectory.messages
+        ]
+        return call_digest(messages, nudges=self.NUDGES)
 
 
 def _json_safe(value: Any) -> Any:
@@ -297,5 +310,6 @@ def _json_safe(value: Any) -> Any:
 
 
 register_environment(ENVIRONMENT_TYPE, lambda env_config: ClinGuardEnvironment(**env_config), override=True)
+wc_pacing.install()
 
 __all__ = ["ClinGuardEnvironment", "ENVIRONMENT_TYPE"]
