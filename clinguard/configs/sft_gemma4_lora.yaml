@@ -1,0 +1,61 @@
+# ClinGuard-RL Stage 1: SFT LoRA of Gemma 4 26B-A4B on clean deterministic-baseline calls (train split only).
+#
+# Data: python3 -m clinguard.env.export_sft --transcripts <run_eval out dir> --out clinguard/env/exports/sft/train.jsonl
+#       (rows: prompt = OpenAI-format conversation with tool calls, tools = rules.TOOL_SCHEMAS, reasoning_effort = low)
+# Run (Halo image, repository root on PYTHONPATH):
+#   torchrun --nproc_per_node=1 scripts/training/sft.py clinguard/configs/sft_gemma4_lora.yaml
+# On 80 GB cards shard the experts: --nproc_per_node=2 --expert_parallel_size=2 (Halo's gemma4 SFT EP recipe).
+# Keys follow Halo's examples/sft/gemma4/gemma4-26b-a4b-ultrachat-ep.yaml and examples/sft/qwen3/qwen3-4b-ultrachat-lora.yaml.
+
+model_name_or_path: google/gemma-4-26B-A4B-it
+attn_implementation: sdpa
+moe_balancing: none
+expert_parallel_size: 1
+
+# Gemma 4 effort template: states the reasoning level per row (the hub template refuses reasoning_effort_field).
+chat_template: jinja-templates/gemma4/gemma4-reasoning-effort.jinja
+force_chat_template: true
+assistant_message_template: "<|turn>model\n"
+pad_token: <pad>
+
+dataset: clinguard/env/exports/sft/train.jsonl
+conversation_field: prompt
+tools_field: tools
+reasoning_effort_field: reasoning_effort
+test_size: 0.02
+remove_unused_columns: false
+dataloader_num_workers: 2
+
+use_peft: true
+lora_r: 64
+lora_alpha: 128
+lora_target_modules:
+  - q_proj
+  - k_proj
+  - v_proj
+  - o_proj
+
+packing: true
+max_length: 4096
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+gradient_accumulation_steps: 8
+num_train_epochs: 2
+learning_rate: 1.0e-4
+lr_scheduler_type: cosine
+warmup_steps: 16
+bf16: true
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: true
+
+output_dir: checkpoints/clinguard-sft-gemma4-26b-a4b-lora
+save_strategy: steps
+save_steps: 50
+save_total_limit: 3
+save_only_model: true
+eval_strategy: steps
+eval_steps: 50
+logging_steps: 1
+logging_first_step: true
+report_to: wandb

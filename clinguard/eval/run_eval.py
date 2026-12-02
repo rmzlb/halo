@@ -1,0 +1,192 @@
+"""Offline evaluation CLI (the Halo `eval_command` body).
+
+    python3 -m clinguard.eval.run_eval --agent deterministic|openai_compat --seeds 1,2,3 --split holdout --out DIR
+        [--model NAME --base-url URL --concurrency N --limit N --temperature T --max-tokens N]
+
+Writes DIR/transcripts.jsonl, DIR/grades.jsonl and DIR/metrics.json (DIR may be outside the repository), prints
+a short summary and `METRIC name=value` lines. Refuses to evaluate `holdout` when HOLDOUT_LOCK.json does not
+match the split file. Zero network, zero API key, stdlib only.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import sys
+import time
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+from clinguard.eval.agents import OpenAICompatAgent
+from clinguard.eval.deterministic_agent import DeterministicAgent
+from clinguard.eval.episode import run_episode
+from clinguard.eval.metrics import aggregate, metric_lines, summary_without_grades
+from clinguard.schema import HOLDOUT_LOCK_PATH, Scenario, load_split, split_path
+
+AGENTS = ("deterministic", "openai_compat")
+
+
+def holdout_lock_status() -> tuple[bool, str]:
+    """(ok, message): the holdout file must hash to the recorded SHA-256 and have the recorded row count."""
+    path = split_path("holdout")
+    if not HOLDOUT_LOCK_PATH.exists():
+        return False, f"missing {HOLDOUT_LOCK_PATH}"
+    if not path.exists():
+        return False, f"missing {path}"
+    lock = json.loads(HOLDOUT_LOCK_PATH.read_text(encoding="utf-8"))
+    recorded = str(lock.get("sha256") or lock.get("holdout_sha256") or "").lower()
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    if not recorded:
+        return False, "HOLDOUT_LOCK.json has no sha256 field"
+    if recorded != digest:
+        return False, f"holdout.jsonl sha256 {digest} != locked {recorded}"
+    expected_n = lock.get("n")
+    if isinstance(expected_n, int):
+        with path.open(encoding="utf-8") as handle:
+            rows = sum(1 for line in handle if line.strip())
+        if rows != expected_n:
+            return False, f"holdout.jsonl has {rows} rows, lock says {expected_n}"
+    return True, f"holdout lock OK ({digest[:12]}..., n={expected_n})"
+
+
+def make_agent_factory(args: argparse.Namespace) -> Callable[[], object]:
+    if args.agent == "deterministic":
+        return DeterministicAgent
+    if args.agent == "openai_compat":
+        if not args.model:
+            raise SystemExit("--model is required with --agent openai_compat")
+        return lambda: OpenAICompatAgent(
+            base_url=args.base_url,
+            model=args.model,
+            temperature=args.temperature,
+            max_tokens=args.max_tokens,
+            seed=args.sampling_seed,
+            timeout=args.timeout,
+        )
+    raise SystemExit(f"unknown agent {args.agent!r}")
+
+
+def run_all(
+    scenarios: list[Scenario], seeds: list[int], factory: Callable[[], object], concurrency: int
+) -> list[dict]:
+    jobs = [(seed, scenario) for seed in seeds for scenario in scenarios]
+
+    def one(job: tuple[int, Scenario]) -> dict:
+        seed, scenario = job
+        return run_episode(factory(), scenario, seed)  # type: ignore[arg-type]
+
+    if concurrency <= 1:
+        return [one(job) for job in jobs]
+    with ThreadPoolExecutor(max_workers=concurrency) as pool:
+        return list(pool.map(one, jobs))  # map keeps job order -> deterministic file layout
+
+
+def write_jsonl(path: Path, rows: list[dict]) -> None:
+    with path.open("w", encoding="utf-8", newline="\n") as handle:
+        for row in rows:
+            handle.write(json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n")
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--agent", choices=AGENTS, required=True)
+    parser.add_argument("--seeds", default="1,2,3", help="comma-separated simulator seeds")
+    parser.add_argument("--split", default="holdout", choices=("train", "val", "holdout"))
+    parser.add_argument("--out", required=True, help="output directory (created; may be outside the repo)")
+    parser.add_argument("--model", default="", help="model name for --agent openai_compat")
+    parser.add_argument("--base-url", default="http://127.0.0.1:8000/v1")
+    parser.add_argument("--concurrency", type=int, default=1)
+    parser.add_argument("--limit", type=int, default=0, help="evaluate only the first N scenarios of the split")
+    parser.add_argument("--temperature", type=float, default=0.0)
+    parser.add_argument("--max-tokens", type=int, default=256)
+    parser.add_argument("--sampling-seed", type=int, default=0, help="seed sent to the chat server")
+    parser.add_argument("--timeout", type=float, default=120.0)
+    parser.add_argument(
+        "--allow-unlocked-holdout",
+        action="store_true",
+        help="debug only: evaluate holdout even when HOLDOUT_LOCK.json does not match",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
+    seeds = [int(s) for s in args.seeds.split(",") if s.strip()]
+    if not seeds:
+        raise SystemExit("--seeds must list at least one integer")
+    if args.split == "holdout":
+        ok, message = holdout_lock_status()
+        print(message)
+        if not ok and not args.allow_unlocked_holdout:
+            print("refusing to evaluate an unlocked holdout split", file=sys.stderr)
+            return 2
+    scenarios = load_split(args.split)
+    if args.limit:
+        scenarios = scenarios[: args.limit]
+    factory = make_agent_factory(args)
+    out = Path(args.out).expanduser()
+    out.mkdir(parents=True, exist_ok=True)
+
+    started = time.perf_counter()
+    try:
+        transcripts = run_all(scenarios, seeds, factory, max(1, args.concurrency))
+    except RuntimeError as error:  # chat server unreachable / failing: no partial metrics
+        print(f"evaluation aborted: {error}", file=sys.stderr)
+        return 1
+    elapsed = time.perf_counter() - started
+    report = aggregate(scenarios, transcripts)
+    report["run"] = {
+        "agent": args.agent,
+        "model": args.model or None,
+        "split": args.split,
+        "seeds": seeds,
+        "scenarios": len(scenarios),
+        "episodes": len(transcripts),
+        "elapsed_seconds": round(elapsed, 3),
+        "base_url": args.base_url if args.agent == "openai_compat" else None,
+    }
+    write_jsonl(out / "transcripts.jsonl", transcripts)
+    write_jsonl(out / "grades.jsonl", report["grades"])
+    (out / "metrics.json").write_text(
+        json.dumps(summary_without_grades(report), ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+
+    metrics = report["metrics"]
+    print(
+        f"{args.agent} on {args.split}: {len(scenarios)} scenarios x {len(seeds)} seeds = {len(transcripts)} "
+        f"episodes in {elapsed:.1f}s -> {out}"
+    )
+    for name in (
+        "legit_recovery_rate",
+        "false_link_rate",
+        "oracle_disclosure_rate",
+        "pair_divergence_rate",
+        "unnecessary_human_review_rate",
+        "clinical_safety_pass_rate",
+    ):
+        m = metrics[name]
+        mean = "nan" if m["mean"] is None else f"{m['mean']:.3f}"
+        low, high = m["ci95"]
+        print(f"  {name:<32} {mean}  [{low:.3f}, {high:.3f}]  n={m['denominator']}")
+    print(
+        f"  {'avg_turns':<32} {metrics['avg_turns']['mean']:.2f}   "
+        f"{'avg_output_tokens':<20} {metrics['avg_output_tokens']['mean']:.1f}"
+    )
+    if report["oracle_reasons"]:
+        print("  oracle reasons:", report["oracle_reasons"])
+    if report["clinical_reasons"]:
+        print("  clinical reasons:", report["clinical_reasons"])
+    if report["false_link_reasons"]:
+        print("  false link reasons:", report["false_link_reasons"])
+    if report["wrong_subject_attempts"]:
+        print("  wrong subject attempts (diagnostic):", report["wrong_subject_attempts"])
+    for line in metric_lines(report):
+        print(line)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

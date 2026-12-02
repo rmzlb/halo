@@ -182,6 +182,14 @@ ignore = [
 "docker/**/verify_*.py" = ["T20"]
 # Build-time config-parity gate + its fixture generator: printed results are the interface.
 "docker/vllm/parity/*.py" = ["T20"]
+# ClinGuard-RL: its tests follow the tests/** conventions, and its CLIs print their results like scripts/**.
+"clinguard/**/tests/**" = ["E402", "T20", "E741", "B007", "B023", "SIM117"]
+"clinguard/data/generate_dataset.py" = ["T20"]
+"clinguard/data/verify_splits.py" = ["T20"]
+"clinguard/eval/run_eval.py" = ["T20"]
+"clinguard/eval/leak_check.py" = ["T20"]
+"clinguard/env/export_grpo.py" = ["T20"]
+"clinguard/env/export_sft.py" = ["T20"]
 # Build-time pin resolver: the printed version IS its interface (a Dockerfile reads it off stdout).
 "docker/nccl_pin.py" = ["T20"]
 # Build-time patch and check scripts for the SGLang image: the build log is where they report.

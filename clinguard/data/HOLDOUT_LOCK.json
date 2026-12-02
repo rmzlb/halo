@@ -1,0 +1,7 @@
+{
+  "generator_version": "1.0.0",
+  "master_seed": 20260601,
+  "n": 500,
+  "sha256": "42724b448b35cd26ef097a4d00c5ce342dc511f31b45442ca46a5e240a8849a3",
+  "split_file": "holdout.jsonl"
+}

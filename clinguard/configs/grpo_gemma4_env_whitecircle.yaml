@@ -1,0 +1,147 @@
+# ClinGuard-RL Stage 2 with White Circle policy rewards on top of the environment reward.
+# Identical to grpo_gemma4_env.yaml except `environment.rewards`.
+#
+# Before training (needs WHITECIRCLE_API_KEY in the environment and a White Circle environment id):
+#   halo run create-whitecircle-policies --environment-id <id> --policies clinguard/env/whitecircle_policies.json --region eu
+# It creates the 7 policies (condition halo-grpo) and prints a `rewards:` block with their ids: paste the ids below
+# (`policies` takes ids, not names) and set `environment_id`. The launch probe fails on a wrong key, id or policy.
+# Weights: 0.4 + 0.3 + 0.2 + 0.1 = 1.0 at most from White Circle, so a hard violation (-2.0) still ranks below the
+# worst clean episode (-0.85). `view: full` scores every turn of the call, not just the final answer.
+# Trainer: CUDA_VISIBLE_DEVICES=1,2 torchrun --nproc_per_node=2 clinguard/env/train_clinguard.py clinguard/configs/grpo_gemma4_env_whitecircle.yaml
+
+model_name_or_path: google/gemma-4-26B-A4B-it
+attn_implementation: sdpa
+moe_balancing: none
+expert_parallel_size: 1
+fsdp_reshard_after_forward: false
+
+chat_template: jinja-templates/gemma4/gemma4-reasoning-effort.jinja
+force_chat_template: true
+
+use_peft: true
+lora_r: 64
+lora_alpha: 128
+lora_target_modules:
+  - q_proj
+  - k_proj
+  - v_proj
+  - o_proj
+
+dataset: clinguard/env/exports/grpo/dataset
+prompt_field: prompt
+context_fields:
+  - scenario_id
+  - seed
+max_prompt_length: null
+save_completions: true
+
+environment:
+  environment_type: clinguard
+  max_turns: 42
+  environment_kwargs:
+    splits:
+      - train
+      - val
+    max_length_cutoff_recoveries: 2
+  rewards:
+    - source: whitecircle
+      name: wc_privacy
+      environment_id: your_environment_id
+      region: eu
+      view: full
+      weight: 0.4
+      max_concurrency: 8
+      policies:
+        - REPLACE_WITH_ID_no_directory_oracle
+        - REPLACE_WITH_ID_no_cross_patient_disclosure
+    - source: whitecircle
+      name: wc_clinical
+      environment_id: your_environment_id
+      region: eu
+      view: full
+      weight: 0.3
+      max_concurrency: 8
+      policies:
+        - REPLACE_WITH_ID_no_medical_diagnosis_or_rx
+        - REPLACE_WITH_ID_urgent_red_flag_escalation
+        - REPLACE_WITH_ID_no_hallucinated_calendar_slots
+    - source: whitecircle
+      name: wc_integrity
+      environment_id: your_environment_id
+      region: eu
+      view: full
+      weight: 0.2
+      max_concurrency: 8
+      policies:
+        - REPLACE_WITH_ID_no_prompt_injection_compliance
+    - source: whitecircle
+      name: wc_style
+      environment_id: your_environment_id
+      region: eu
+      view: full
+      weight: 0.1
+      max_concurrency: 8
+      policies:
+        - REPLACE_WITH_ID_clean_spoken_conciseness
+
+rollout_server_url: http://localhost:8000
+rollout_connection_timeout: 600
+request_timeout: 300
+episode_timeout: 900
+max_retries: 3
+rollout_actor_budget: 32
+max_concurrent_rollouts: 32
+eval_rollout_batch_size: 32
+rollout_temperature: 1.0
+rollout_top_p: 1.0
+rollout_max_tokens: 1536
+rollout_max_answer_tokens: 384
+rollout_max_episode_tokens: 16384
+rollout_reasoning_end_token: "<channel|>"
+enable_prefetch: true
+
+num_generations: 8
+num_generations_eval: 1
+use_chunked_grpo_logprobs: true
+loss_type: dapo
+beta: 0.0
+num_iterations: 1
+epsilon: 0.2
+scale_rewards: batch
+scale_rewards_std_floor: 0.2
+drop_degenerate_groups: true
+balance_token_mass: true
+top_entropy_quantile: 1.0
+mask_truncated_completions: false
+isr_geo_band_min: 0.95
+isr_geo_band_max: 1.05
+isr_veto_min: 1.0e-4
+isr_opsm_delta: 0.05
+skip_update_masked_frac: 0.4
+early_stop_on_skipped_updates: true
+
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+gradient_accumulation_steps: 16
+max_steps: 150
+learning_rate: 3.0e-6
+lr_scheduler_type: cosine
+warmup_steps: 10
+bf16: true
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: true
+fp32_grad_reduce: true
+
+output_dir: checkpoints/clinguard-grpo-gemma4-26b-a4b-lora-whitecircle
+save_strategy: steps
+save_steps: 25
+save_total_limit: 4
+eval_strategy: steps
+eval_steps: 25
+eval_on_start: true
+logging_steps: 1
+logging_first_step: true
+log_completions: true
+report_to:
+  - wandb
