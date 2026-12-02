@@ -10,6 +10,8 @@
 # Topology, default 2 GPUs: VLLM_GPU=1 serves (TP=1), TRAIN_GPUS=0 trains (torchrun --nproc_per_node=1); 3+ GPUs:
 # TRAIN_GPUS=0,2 (one process per listed GPU). 26B bf16 + LoRA on one 80 GB card is tight: prefer H200/B200 or add
 # --expert_parallel_size=2 with two trainer GPUs.
+# RTX PRO 6000 (SM120): export HALO_FLEX_SLIDING=0. The flex sliding-window kernel options are sized for SM100 shared
+# memory and exceed SM120's. HALO_FLEX_SLIDING and NCCL_P2P_LEVEL pass through to the trainer when set.
 # Environment variables (names only): HALO_SCRATCH (required by the compose file), HF_TOKEN (gated Gemma weights),
 # HF_HOME, VLLM_IMAGE, TRAIN_IMAGE, VLLM_GPU, TRAIN_GPUS, VLLM_PORT, MODEL, SEEDS, SMOKE_OUT
 # (default $HALO_SCRATCH/clinguard-smoke), KEEP_SERVER=1 (leave vLLM running), USE_WC=1 (needs WHITECIRCLE_API_KEY in
@@ -87,6 +89,11 @@ TRAINER_ENV=(-e "CUDA_VISIBLE_DEVICES=${TRAIN_GPUS}" -e PYTHONPATH=/workspace)
 if [[ -n "${WHITECIRCLE_API_KEY:-}" ]]; then
   TRAINER_ENV+=(-e WHITECIRCLE_API_KEY)
 fi
+for passthrough in HALO_FLEX_SLIDING NCCL_P2P_LEVEL; do
+  if [[ -n "${!passthrough+set}" ]]; then
+    TRAINER_ENV+=(-e "${passthrough}=${!passthrough}")
+  fi
+done
 run_in_trainer() {
   "${COMPOSE[@]}" run --rm --no-deps "${TRAINER_ENV[@]}" training bash -lc "set -euo pipefail; cd /workspace; $*"
 }

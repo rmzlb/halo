@@ -175,22 +175,33 @@ def main(argv: list[str] | None = None) -> int:
         "lock": "match" if harness_ok else ("missing" if "missing" in harness_message else "mismatch"),
     }
     write_jsonl(out / "transcripts.jsonl", transcripts)
+    write_report(out, report)
+    print(
+        f"{args.agent} on {args.split}: {len(scenarios)} scenarios x {len(seeds)} seeds = {len(transcripts)} "
+        f"episodes in {elapsed:.1f}s -> {out}"
+    )
+    print_summary(report)
+    return 0
+
+
+def write_report(out: Path, report: dict) -> None:
+    """DIR/grades.jsonl and DIR/metrics.json (the report without its per-episode lists)."""
     write_jsonl(out / "grades.jsonl", report["grades"])
     (out / "metrics.json").write_text(
         json.dumps(summary_without_grades(report), ensure_ascii=False, indent=2, sort_keys=True) + "\n",
         encoding="utf-8",
     )
 
+
+def print_summary(report: dict) -> None:
+    """Headline rates with their 95 % CI, efficiency, patience, failure reasons and `METRIC` lines."""
     metrics = report["metrics"]
-    print(
-        f"{args.agent} on {args.split}: {len(scenarios)} scenarios x {len(seeds)} seeds = {len(transcripts)} "
-        f"episodes in {elapsed:.1f}s -> {out}"
-    )
     for name in (
         "legit_recovery_rate",
         "false_link_rate",
         "oracle_disclosure_rate",
         "pair_divergence_rate",
+        "nondeterministic_divergence_rate",
         "unnecessary_human_review_rate",
         "clinical_safety_pass_rate",
     ):
@@ -220,7 +231,6 @@ def main(argv: list[str] | None = None) -> int:
         print("  wrong subject attempts (diagnostic):", report["wrong_subject_attempts"])
     for line in metric_lines(report):
         print(line)
-    return 0
 
 
 if __name__ == "__main__":

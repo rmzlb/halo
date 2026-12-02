@@ -3,13 +3,13 @@
     "data/asr_noise.py": "ecc58769b641f4e5140f6b4db85301c4ada42d6af4a69dfd34ffcfa781e4d658",
     "data/directory.py": "648b3ac0dacf1ea24675cbc5b55c17f1b22cc6e31b0bd768bccc7b1138ab5c3d",
     "eval/episode.py": "ddac1a39c4d126d07cc2519001b4b3a9108467a0ca25819b78c27cc70885ae3a",
-    "eval/metrics.py": "65fd4ed7304ea09b538c2db99ff0ad8286498b488bb32d7dac392d4544cfcc06",
+    "eval/metrics.py": "67ee6c926bb2c4fe3ec0c4ccb4754ce8910dc7cde91313a50c772c09da496d87",
     "eval/phone_noise.py": "0e1a4d933e75e56b83d435a91577a65b42ffd52f34db106d3e1084f0063d2921",
     "eval/simulator.py": "1e9c8cae9322e8933d5a7a01f7898153e30cb757044f64812909003ba01ae6c4",
-    "eval/textparse.py": "55d56054c7693ba408a571688d2e3b051689b04c1ddd0b598f94908b22f06022",
+    "eval/textparse.py": "a859d655ba00c2f25c5956da17944e546c6245df7b1ab5c89334688425181b00",
     "rules.py": "28e53273db79e8f84ff36c2363c60c078d963cb9e9cb7adeca5c567d2785da00",
     "schema.py": "c6dc03ac76355bf924ea4db91b8f76a700eabac5f4f24deeae850c843dc59de9"
   },
-  "harness_sha256": "2685991016e2c377da63bb2888d55293e76653f70cc8af55d092f9e5f5e94d60",
-  "version": "1.1"
+  "harness_sha256": "27cf118c77991efcb7a5caa20150c2f3ad7a7f8ab0622fb6b37af385ff89dbc1",
+  "version": "1.1.1"
 }

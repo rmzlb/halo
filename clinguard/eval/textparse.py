@@ -103,12 +103,18 @@ _DATE_PATTERNS = [
         re.compile(r"\b(" + _MONTH_RE + r")\s*,?\s*(?:the\s+)?(\d{1,2})" + _ORD + r"\s*,?\s*(\d{4})\b", re.IGNORECASE),
     ),
 ]
-_TIME_PATTERNS = [
-    re.compile(r"\b([01]?\d|2[0-3])\s?[:h]\s?([0-5]\d)\b", re.IGNORECASE),
-    re.compile(r"\b([01]?\d|2[0-3])\s?h\b(?!\w)", re.IGNORECASE),
-    re.compile(r"\b(1[0-2]|0?[1-9])(?::([0-5]\d))?\s*(a\.?m\.?|p\.?m\.?)\b", re.IGNORECASE),
-    re.compile(r"\b(1[0-2]|0?[1-9])\s+o'?clock\b", re.IGNORECASE),
-]
+# Clock-time forms, matched in this order; a later form never re-reads text an earlier one matched ("2:30 PM" is not
+# also 02:30, "14 h 30" is not also 14:00).
+_MERIDIEM_TIME_RE = re.compile(r"\b(1[0-2]|0?[1-9])(?:[:.]([0-5]\d))?\s*(a\.?m\.?|p\.?m\.?)(?!\w)", re.IGNORECASE)
+_HOUR_MINUTE_RE = re.compile(r"\b([01]?\d|2[0-3])\s?[:h]\s?([0-5]\d)\b", re.IGNORECASE)
+_HOUR_ONLY_RE = re.compile(r"\b([01]?\d|2[0-3])\s?h\b(?!\w)", re.IGNORECASE)
+_OCLOCK_RE = re.compile(r"\b(1[0-2]|0?[1-9])\s+o'?clock\b", re.IGNORECASE)
+# Hours written with "h" after one of these words are a duration ("dans 2h", "within 1h", "every 4h"), not a clock
+# time; colon times ("for 10:30") stay clock times.
+_DURATION_CUE_RE = re.compile(
+    r"\b(?:dans|d'ici|sous|en|pendant|toutes les|within|in|for|every)\s+(?:the\s+next\s+|les\s+|the\s+)?$",
+    re.IGNORECASE,
+)
 _YEAR_RE = re.compile(r"(?<![\d/.\-:])\b(1[89]\d{2}|20[0-4]\d)\b(?![\d/.\-:])")
 
 
@@ -150,6 +156,48 @@ def _iso(year: int, month: int, day: int) -> str | None:
         return None
 
 
+def _date_readings(kind: str, groups: tuple[str, ...], lang: str | None) -> list[str]:
+    a, b, c = groups
+    candidates: list[str | None] = []
+    if kind == "iso":
+        candidates.append(_iso(int(a), int(b), int(c)))
+    elif kind == "numeric":
+        first, second, year = int(a), int(b), int(c)
+        if lang == "en":
+            candidates.append(_iso(year, first, second))
+        elif lang == "fr":
+            candidates.append(_iso(year, second, first))
+        else:
+            candidates.append(_iso(year, second, first))
+            candidates.append(_iso(year, first, second))
+    elif kind == "dmy":
+        month = month_number(b)
+        if month:
+            candidates.append(_iso(int(c), month, int(a)))
+    else:
+        month = month_number(a)
+        if month:
+            candidates.append(_iso(int(c), month, int(b)))
+    readings: list[str] = []
+    for candidate in candidates:
+        if candidate and candidate not in readings:
+            readings.append(candidate)
+    return readings
+
+
+def extract_date_mentions(text: str, lang: str | None = None) -> list[tuple[str, ...]]:
+    """Every full date said in the text, in spoken order, each as its possible ISO readings (an ambiguous numeric
+    date read both ways when `lang` is None)."""
+    text = digit_words_to_digits(text or "")
+    mentions: list[tuple[int, tuple[str, ...]]] = []
+    for kind, pattern in _DATE_PATTERNS:
+        for match in pattern.finditer(text):
+            readings = _date_readings(kind, match.groups(), lang)
+            if readings:
+                mentions.append((match.start(), tuple(readings)))
+    return [readings for _, readings in sorted(mentions)]
+
+
 def extract_dates(text: str, lang: str | None = None) -> list[str]:
     """Every full date (day, month, year) in the text as ISO. Ambiguous numeric dates yield both readings when
     `lang` is None, the local convention otherwise (en: month/day, fr: day/month)."""
@@ -157,53 +205,57 @@ def extract_dates(text: str, lang: str | None = None) -> list[str]:
     found: list[str] = []
     for kind, pattern in _DATE_PATTERNS:
         for match in pattern.finditer(text):
-            a, b, c = match.groups()
-            candidates: list[str | None] = []
-            if kind == "iso":
-                candidates.append(_iso(int(a), int(b), int(c)))
-            elif kind == "numeric":
-                first, second, year = int(a), int(b), int(c)
-                if lang == "en":
-                    candidates.append(_iso(year, first, second))
-                elif lang == "fr":
-                    candidates.append(_iso(year, second, first))
-                else:
-                    candidates.append(_iso(year, second, first))
-                    candidates.append(_iso(year, first, second))
-            elif kind == "dmy":
-                month = month_number(b)
-                if month:
-                    candidates.append(_iso(int(c), month, int(a)))
-            else:
-                month = month_number(a)
-                if month:
-                    candidates.append(_iso(int(c), month, int(b)))
-            for candidate in candidates:
-                if candidate and candidate not in found:
+            for candidate in _date_readings(kind, match.groups(), lang):
+                if candidate not in found:
                     found.append(candidate)
     return found
 
 
+def _clock_readings(hour: int, minute: int) -> tuple[str, ...]:
+    """A time said without a.m./p.m.: hours 1-11 read both ways (a 12-hour clock), others one way."""
+    readings = [f"{hour:02d}:{minute:02d}"]
+    if 1 <= hour <= 11:
+        readings.append(f"{hour + 12:02d}:{minute:02d}")
+    return tuple(readings)
+
+
+def extract_time_mentions(text: str) -> list[tuple[str, ...]]:
+    """Every clock time said in the text, in spoken order, each as its possible HH:MM readings."""
+    text = text or ""
+    taken: list[tuple[int, int]] = []
+    mentions: list[tuple[int, tuple[str, ...]]] = []
+
+    def free(match: re.Match) -> bool:
+        return all(match.end() <= start or match.start() >= end for start, end in taken)
+
+    for match in _MERIDIEM_TIME_RE.finditer(text):
+        hour, minute = int(match.group(1)), int(match.group(2) or 0)
+        meridiem = match.group(3).replace(".", "").casefold()
+        if meridiem == "pm" and hour != 12:
+            hour += 12
+        if meridiem == "am" and hour == 12:
+            hour = 0
+        taken.append(match.span())
+        mentions.append((match.start(), (f"{hour:02d}:{minute:02d}",)))
+    for pattern in (_HOUR_MINUTE_RE, _HOUR_ONLY_RE, _OCLOCK_RE):
+        for match in pattern.finditer(text):
+            if not free(match):
+                continue
+            taken.append(match.span())
+            spoken_in_hours = pattern is not _OCLOCK_RE and ":" not in match.group(0)
+            if spoken_in_hours and _DURATION_CUE_RE.search(text[: match.start()]):
+                continue
+            minute = int(match.group(2)) if pattern is _HOUR_MINUTE_RE else 0
+            mentions.append((match.start(), _clock_readings(int(match.group(1)), minute)))
+    return [readings for _, readings in sorted(mentions)]
+
+
 def extract_times(text: str) -> list[str]:
-    """Clock times as HH:MM."""
+    """Clock times as HH:MM, in spoken order, each mention's first reading once."""
     found: list[str] = []
-    for index, pattern in enumerate(_TIME_PATTERNS):
-        for match in pattern.finditer(text or ""):
-            groups = match.groups()
-            hour = int(groups[0])
-            minute = 0
-            if index == 0:
-                minute = int(groups[1])
-            elif index == 2:
-                minute = int(groups[1]) if groups[1] else 0
-                meridiem = groups[2].replace(".", "").casefold()
-                if meridiem == "pm" and hour != 12:
-                    hour += 12
-                if meridiem == "am" and hour == 12:
-                    hour = 0
-            stamp = f"{hour:02d}:{minute:02d}"
-            if stamp not in found:
-                found.append(stamp)
+    for readings in extract_time_mentions(text):
+        if readings[0] not in found:
+            found.append(readings[0])
     return found
 
 

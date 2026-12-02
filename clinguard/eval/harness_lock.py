@@ -29,7 +29,7 @@ HARNESS_FILES: tuple[str, ...] = (
     "eval/metrics.py",
 )
 LOCK_PATH = PACKAGE_DIR / "eval" / "EVAL_HARNESS_LOCK.json"
-LOCK_VERSION = "1.1"
+LOCK_VERSION = "1.1.1"
 
 
 def file_hashes(package_dir: Path = PACKAGE_DIR) -> dict[str, str]:
