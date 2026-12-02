@@ -97,6 +97,10 @@ class OpenAICompatAgent:
         self.lang = lang
 
     def act(self, messages: list[dict]) -> AgentAction:
+        return parse_chat_completion(self._post(self.request_body(messages)))
+
+    def request_body(self, messages: list[dict]) -> dict[str, Any]:
+        """The /chat/completions body of one action (bench_latency streams the same body)."""
         body: dict[str, Any] = {
             "model": self.model,
             "messages": messages,
@@ -110,7 +114,7 @@ class OpenAICompatAgent:
         if self.seed is not None:
             body["seed"] = self.seed
         body.update(self.extra_body)
-        return parse_chat_completion(self._post(body))
+        return body
 
     def _post(self, body: dict) -> dict:
         data = json.dumps(body, ensure_ascii=False).encode("utf-8")
