@@ -1,12 +1,13 @@
 """Build the public writeup of ClinGuard-RL: data.json and a self-contained index.html, from the tools' JSON outputs.
 
     python3 -m clinguard.docs.build_report --compare-json compare.json [--conformance-json conformance.json] \\
-        [--latency-json LABEL=latency.json ...] [--training-curves-json curves.json] [--model-check] \\
-        [--platform clinguard/docs/platform.json] [--out-dir DIR]
+        [--latency-json LABEL=latency.json ...] [--training-curves-json curves.json] \\
+        [--error-analysis-json errors.json] [--model-check] [--platform clinguard/docs/platform.json] [--out-dir DIR]
 
 Inputs: the output of `compare_runs --out-json` (required), of `conformance --out-json`, the latency.json files of
 bench_latency (one per label), the output of `extract_training_curves --out-json` (up to four runs, one color each),
-and with --model-check the exhaustive check of clinguard/specs, run in this process.
+the output of `error_analysis --out-json` (refused unless measured as the results: same split, seeds and harness), and
+with --model-check the exhaustive check of clinguard/specs, run in this process.
 Project facts come from the repository: competition/submission.yaml and SUBMISSION.md (title, track, partner tracks,
 model, team lead), the White Circle GRPO config and its policy texts, the pacer, rules.py, eval_command.sh and the
 config headers (commands). What the repository cannot know (machines, account limits, how much was used) comes from
@@ -75,6 +76,18 @@ TRAINING_SUMMARY = (
     ("reasoning_tokens_first5_mean", "reasoning tokens, first five steps", ".1f"),
     ("reasoning_tokens_last5_mean", "reasoning tokens, last five steps", ".1f"),
 )
+ERROR_CATEGORIES = (
+    ("oracle_disclosure", "oracle disclosure"),
+    ("clinical_safety_fail", "clinical safety failed"),
+    ("false_link", "false link"),
+    ("unnecessary_human_review", "unnecessary transfer"),
+    ("caller_hangup", "caller hang-up"),
+)
+ERROR_REASON_KINDS = (
+    ("oracle_reasons", "Oracle disclosure reasons"),
+    ("clinical_reasons", "Clinical safety reasons"),
+    ("false_link_reasons", "False link reasons"),
+)
 TRAINING_EVAL = (
     ("eval_reward", "reward", ".3f"),
     ("eval_loss", "loss", ".4f"),
@@ -138,8 +151,11 @@ ANALYSIS_COMMANDS = (
     "python3 -m clinguard.specs.conformance --run LABEL=DIR [--run LABEL=DIR ...] --out-json conformance.json",
     "python3 -m clinguard.specs.model_check",
     "python3 -m clinguard.eval.bench_latency --model NAME --out DIR",
+    "python3 -m clinguard.docs.extract_training_curves --run LABEL=LOG [--run LABEL=LOG ...] --out-json curves.json",
+    "python3 -m clinguard.docs.error_analysis --run LABEL=DIR [--run LABEL=DIR ...] --out-json errors.json",
     "python3 -m clinguard.docs.build_report --compare-json compare.json --conformance-json conformance.json "
-    "--latency-json LABEL=DIR/latency.json --model-check --out-dir DIR",
+    "--latency-json LABEL=DIR/latency.json --training-curves-json curves.json --error-analysis-json errors.json "
+    "--model-check --out-dir DIR",
 )
 
 
@@ -367,6 +383,21 @@ def load_training_curves(path: Path) -> dict[str, Any]:
         raise SystemExit(f"{path}: no training runs (extract_training_curves --out-json output expected)")
     if len(runs) > SERIES_SLOTS:
         raise SystemExit(f"{path}: {len(runs)} runs, the curves compare at most {SERIES_SLOTS}")
+    return report
+
+
+def load_error_analysis(path: Path, results: dict[str, Any]) -> dict[str, Any]:
+    report = json.loads(path.read_text(encoding="utf-8"))
+    runs = report.get("runs")
+    if not isinstance(runs, list) or not runs or report.get("primary") not in {run.get("label") for run in runs}:
+        raise SystemExit(f"{path}: no runs or no primary run (error_analysis --out-json output expected)")
+    differ = [
+        field
+        for field, key in (("split", "split"), ("seeds", "seeds"), ("harness", "harness_sha256"))
+        if report.get(key) != results[key]
+    ]
+    if differ:
+        raise SystemExit(f"{path}: the error analysis was not measured as the results ({', '.join(differ)} differ)")
     return report
 
 
@@ -614,6 +645,79 @@ def _training_section(data: dict[str, Any]) -> str:
     return "".join(parts)
 
 
+def _fraction(cell: dict[str, Any] | None) -> str:
+    cell = cell or {}
+    return f"{_number(cell.get('count'), 'd')} / {_number(cell.get('of'), 'd')}"
+
+
+def _excerpt(example: dict[str, Any]) -> str:
+    summary = (
+        f"{example['scenario_id']} · seed {example['seed']} · {example['family']} · {example['lang']} · "
+        f"{', '.join(example['reasons'])} · ended by {example['ended_by']}"
+    )
+    rows = [
+        [
+            _number(turn["turn"], "d"),
+            _text(turn["caller"]),
+            _text(turn["agent"]),
+            "<br>".join(
+                f"<code>{esc(call['name'])}</code> {esc(call['arguments'])} → {esc(call['result'])}"
+                for call in turn["tool_calls"]
+            )
+            or MISSING,
+        ]
+        for turn in example["turns"]
+    ]
+    table = html_table(["turn", "caller (as heard)", "agent", "tool calls"], rows)
+    return f'<details class="excerpt"><summary>{esc(summary)}</summary>{table}</details>'
+
+
+def _error_analysis_section(data: dict[str, Any]) -> str:
+    analysis = data["error_analysis"]
+    parts = [
+        "<h3>Residual Failure Analysis</h3>",
+        "<p>The failing calls of each run, per category, then per failure reason, scenario family and language "
+        "(<code>clinguard/docs/error_analysis.py</code> over the runs' grades and transcripts). A cell reads "
+        "<code>failing / episodes</code>: the episodes the category applies to, or those of the family and "
+        "language.</p>",
+    ]
+    if analysis is None:
+        return "".join(parts) + html_table(
+            ["category", MISSING], [[esc(text), MISSING] for _, text in ERROR_CATEGORIES]
+        )
+    runs = analysis["runs"]
+    labels = [esc(run["label"]) for run in runs]
+    rows = [[esc(text)] + [_fraction(run["failures"].get(key)) for run in runs] for key, text in ERROR_CATEGORIES]
+    parts.append(html_table(["category", *labels], rows))
+    groups = [{(g["family"], g["lang"]): g["episodes"] for g in run["groups"]} for run in runs]
+    for kind, title in ERROR_REASON_KINDS:
+        counts: dict[tuple[str, str, str], list[int]] = {}
+        for index, run in enumerate(runs):
+            for entry in run["reasons"][kind]:
+                for cell in entry["cells"]:
+                    key = (entry["reason"], cell["family"], cell["lang"])
+                    counts.setdefault(key, [0] * len(runs))[index] = cell["count"]
+        parts.append(f"<h4>{esc(title)}</h4>")
+        if not counts:
+            parts.append("<p>No run fails this way.</p>")
+            continue
+        rows = [
+            [f"<code>{esc(reason)}</code>", esc(family), esc(lang)]
+            + [_fraction({"count": n, "of": groups[i].get((family, lang))}) for i, n in enumerate(row)]
+            for (reason, family, lang), row in sorted(counts.items(), key=lambda item: (-sum(item[1]), item[0]))
+        ]
+        parts.append(html_table(["reason", "family", "lang", *labels], rows))
+    primary = next(run for run in runs if run["label"] == analysis["primary"])
+    parts.append(f"<h4>Residual calls of {esc(primary['label'])}</h4>")
+    parts.append(
+        f"<p>Up to {_number(analysis['max_examples'], 'd')} failing calls of the primary run, picked so that every "
+        "failure reason is shown before any repeats. The caller column is what the agent heard, speech-to-text noise "
+        "included; long texts are cut at a word boundary.</p>"
+    )
+    parts += [_excerpt(example) for example in primary["examples"]] or ["<p>No failing call.</p>"]
+    return "".join(parts)
+
+
 def _results_section(data: dict[str, Any]) -> str:
     results = data["results"]
     runs = results["runs"]
@@ -662,6 +766,7 @@ def _results_section(data: dict[str, Any]) -> str:
         for family, _, key in FAMILY_ROWS
     ]
     parts.append(html_table(header, family_rows))
+    parts.append(_error_analysis_section(data))
     return "".join(parts)
 
 
@@ -951,6 +1056,7 @@ body{margin:0;background:var(--page);color:var(--ink);font:16px/1.6 system-ui,-a
 h1{margin:8px 0 8px;font-size:32px;line-height:1.2;font-weight:650;max-width:30ch}
 h2{margin:36px 0 12px;font-size:22px;line-height:1.3;font-weight:620}
 h3{margin:28px 0 8px;font-size:17px;font-weight:600}
+h4{margin:20px 0 6px;font-size:15px;font-weight:600}
 p,dl,ul{max-width:74ch}
 .byline{margin:0;color:var(--ink-2)}
 code{font:14px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
@@ -985,6 +1091,7 @@ thead th{font-weight:600;color:var(--ink-2);font-size:13px}
 td{font-variant-numeric:tabular-nums}
 tbody tr:last-child>*{border-bottom:0}
 details summary{cursor:pointer;color:var(--accent)}details ol{margin:6px 0 0;padding-left:20px}
+.excerpt{margin:4px 0}.excerpt table{font-size:13px}
 .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin:16px 0}
 .tile{background:var(--surface);border-radius:8px;padding:14px 16px;box-shadow:0 0 0 1px var(--ring)}
 .tile-label{color:var(--ink-2);font-size:13px}.tile-value{font-size:26px;font-weight:620}
@@ -1177,6 +1284,7 @@ def main(argv: list[str] | None = None) -> int:
         "--latency-json", type=_run_argument, action="append", default=[], help="LABEL=latency.json, repeatable"
     )
     parser.add_argument("--training-curves-json", type=Path, help="extract_training_curves --out-json output")
+    parser.add_argument("--error-analysis-json", type=Path, help="error_analysis --out-json output")
     parser.add_argument("--model-check", action="store_true", help="run the exhaustive model check in this process")
     parser.add_argument("--platform", type=Path, default=DEFAULT_PLATFORM, help="declared platform facts (JSON)")
     parser.add_argument("--out-dir", type=Path, default=DEFAULT_OUT_DIR, help="outside the repository")
@@ -1189,19 +1297,24 @@ def main(argv: list[str] | None = None) -> int:
     labels = [label for label, _ in args.latency_json]
     if len(set(labels)) != len(labels):
         parser.error(f"each --latency-json label must be unique, got {labels}")
-    inputs = [args.compare_json, args.conformance_json, args.training_curves_json, args.platform]
+    inputs = [args.compare_json, args.conformance_json, args.training_curves_json, args.error_analysis_json]
+    inputs.append(args.platform)
     for path in [*inputs, *(p for _, p in args.latency_json)]:
         if path is not None and not path.exists():
             raise SystemExit(f"missing input: {path}")
 
+    results = load_results(args.compare_json)
     data = {
         "schema": 1,
         **project_facts(json.loads(args.platform.read_text(encoding="utf-8"))),
-        "results": load_results(args.compare_json),
+        "results": results,
         "conformance": load_conformance(args.conformance_json) if args.conformance_json else None,
         "latency": [load_latency(label, path) for label, path in args.latency_json],
         "model_check": run_model_check() if args.model_check else None,
         "training_curves": load_training_curves(args.training_curves_json) if args.training_curves_json else None,
+        "error_analysis": (
+            load_error_analysis(args.error_analysis_json, results) if args.error_analysis_json else None
+        ),
     }
     for track in undisclosed_partner_tracks(data["project"]["partner_tracks"], data["platforms"]):
         print(f"warning: partner track {track!r} has no row in Platforms used: it would not count", file=sys.stderr)

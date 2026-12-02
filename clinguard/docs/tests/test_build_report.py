@@ -6,8 +6,10 @@ build host published; an external resource (CDN font or script) that breaks on a
 markup; a missing optional input crashing the build instead of showing a dash; a section the competition requires
 (Team lead, Platforms used, Third-party materials) missing; a partner track the Platforms used section does not
 disclose; a report written into the repository; the cards drifting from submission.yaml, SUBMISSION.md or
-eval_command.sh; training curves passed but not embedded; the SFT data command of the writeup and the cards drifting
-from the run the dataset export makes. Only val runs are built, in a temporary directory.
+eval_command.sh; training curves or an error analysis passed but not embedded; an error analysis of other runs (split,
+seeds, harness) shown beside the results; the residual excerpts of the primary run missing; the SFT data command of the
+writeup and the cards drifting from the run the dataset export makes. Only val runs are built, in a temporary
+directory.
 """
 
 from __future__ import annotations
@@ -20,12 +22,13 @@ import tempfile
 import threading
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from html import escape as html_escape
 from html.parser import HTMLParser
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 from clinguard.configs.validate_configs import load_config
-from clinguard.docs import build_report, export_hf_dataset, extract_training_curves
+from clinguard.docs import build_report, error_analysis, export_hf_dataset, extract_training_curves
 from clinguard.docs.tests.test_extract_training_curves import GRPO_LOG, SFT_LOG
 from clinguard.eval import bench_latency, compare_runs, run_eval
 from clinguard.eval.tests.test_bench_latency import _Handler, speaking_script
@@ -90,6 +93,10 @@ class _Page(HTMLParser):
             self.texts.append(data)
 
 
+def esc_text(value) -> str:
+    return html_escape(str(value), quote=True)
+
+
 def _numbers_of(value) -> tuple[list[float], set[str]]:
     numbers: list[float] = []
     tokens: set[str] = set()
@@ -146,6 +153,8 @@ class BuildReport(unittest.TestCase):
             (root / f"{label}.log").write_text(text, encoding="utf-8")
             logs += ["--run", f"{label}={root / f'{label}.log'}"]
         assert _quiet(extract_training_curves.main, [*logs, "--out-json", str(cls.curves_json)])[0] == 0
+        cls.errors_json = root / "errors.json"
+        assert _quiet(error_analysis.main, [*runs, "--out-json", str(cls.errors_json)])[0] == 0
 
         cls.full = root / "full"
         argv = [
@@ -157,6 +166,8 @@ class BuildReport(unittest.TestCase):
             f"sft210={cls.latency_json}",
             "--training-curves-json",
             str(cls.curves_json),
+            "--error-analysis-json",
+            str(cls.errors_json),
             "--model-check",
             "--out-dir",
             str(cls.full),
@@ -228,6 +239,7 @@ class BuildReport(unittest.TestCase):
         latency = json.loads(self.latency_json.read_text(encoding="utf-8"))
         self.assertEqual(data["latency"][0]["summary"], latency["summary"])
         self.assertEqual(data["training_curves"], json.loads(self.curves_json.read_text(encoding="utf-8")))
+        self.assertEqual(data["error_analysis"], json.loads(self.errors_json.read_text(encoding="utf-8")))
         for name in ("data.json", "index.html"):
             text = (self.full / name).read_text(encoding="utf-8")
             self.assertNotIn(self.tmp.name, text, name)
@@ -266,7 +278,7 @@ class BuildReport(unittest.TestCase):
     def test_missing_optional_inputs_show_a_dash(self):
         _, data, parsed = self.page(self.minimal)
         optional = (data["conformance"], data["latency"], data["model_check"], data["training_curves"])
-        self.assertEqual(optional, (None, [], None, None))
+        self.assertEqual((*optional, data["error_analysis"]), (None, [], None, None, None))
         self.assertIn(build_report.MISSING, parsed.texts)
 
     def test_an_undisclosed_partner_track_is_reported(self):
@@ -280,6 +292,32 @@ class BuildReport(unittest.TestCase):
         code, _, err = _quiet(build_report.main, ["--compare-json", str(self.compare_json), "--out-dir", str(inside)])
         self.assertEqual(code, 2)
         self.assertFalse(inside.exists())
+
+    def test_the_results_show_the_residual_failures_and_the_primary_run_excerpts(self):
+        html, data, _ = self.page(self.full)
+        analysis = data["error_analysis"]
+        primary = next(run for run in analysis["runs"] if run["label"] == analysis["primary"])
+        results = html.partition('<section id="results"')[2].partition("</section>")[0]
+        self.assertIn("Residual Failure Analysis", results)
+        self.assertTrue(primary["examples"])
+        self.assertEqual(results.count('<details class="excerpt">'), len(primary["examples"]))
+        for example in primary["examples"]:
+            self.assertIn(esc_text(example["scenario_id"]), results)
+            for turn in example["turns"]:
+                if turn["agent"]:
+                    self.assertIn(esc_text(turn["agent"]), results)
+
+    def test_an_error_analysis_of_other_runs_is_refused(self):
+        other = self.root / "other-seeds"
+        argv = ["--agent", "deterministic", "--split", "val", "--seeds", "1", "--limit", "2", "--out", str(other)]
+        self.assertEqual(_quiet(run_eval.main, argv)[0], 0)
+        errors = self.root / "other-errors.json"
+        self.assertEqual(_quiet(error_analysis.main, ["--run", f"d={other}", "--out-json", str(errors)])[0], 0)
+        argv = ["--compare-json", str(self.compare_json), "--error-analysis-json", str(errors)]
+        with self.assertRaises(SystemExit) as raised:
+            _quiet(build_report.main, [*argv, "--out-dir", str(self.root / "mixed")])
+        self.assertIn("seeds", str(raised.exception))
+        self.assertFalse((self.root / "mixed").exists())
 
     def test_the_sft_data_command_is_the_one_the_dataset_export_runs(self):
         command = " ".join(["python3 -m clinguard.eval.run_eval", *export_hf_dataset.SFT_RUN_EVAL, "--out DIR"])
