@@ -9,7 +9,8 @@ bench_latency (one per label), and with --model-check the exhaustive check of cl
 Project facts come from the repository: competition/submission.yaml and SUBMISSION.md (title, track, partner tracks,
 model, team lead), the White Circle GRPO config and its policy texts, the pacer, rules.py, eval_command.sh and the
 config headers (commands). What the repository cannot know (machines, account limits, how much was used) comes from
---platform, a declared file.
+--platform, a declared file; its `other_platforms` rows (name, where, what, how_much, why) are added to
+Platforms used.
 
 data.json holds every value the page shows, and the page shows no other number: each one is formatted from
 data.json, and an optional input that is absent shows "—". index.html needs nothing else: CSS, SVG charts and a small
@@ -45,6 +46,7 @@ SFT_CONFIG = "clinguard/configs/sft_gemma4_lora.yaml"
 GRPO_CONFIG = "clinguard/configs/grpo_gemma4_env.yaml"
 WC_CONFIG = "clinguard/configs/grpo_gemma4_env_whitecircle.yaml"
 POLICIES = "clinguard/env/whitecircle_policies.json"
+PLATFORM_FIELDS = ("name", "where", "what", "how_much", "why")
 LATENCY_CHARTS = ("ttfs_ms", "ttft_ms", "turn_ms")
 LATENCY_METRICS = ("ttfs_ms", "ttft_ms", "turn_ms", "itl_ms", "reasoning_tokens", "visible_tokens")
 
@@ -172,7 +174,7 @@ def project_facts(platform: dict[str, Any]) -> dict[str, Any]:
         "rate_limit_events_per_s": wc_declared.get("rate_limit_events_per_s"),
     }
     platforms = [
-        {key: compute.get(key) for key in ("name", "where", "what", "how_much", "why")},
+        {key: compute.get(key) for key in PLATFORM_FIELDS},
         {
             "name": "Halo",
             "where": f"whitecircle/halo {halo_version} (base commit {manifest['base_commit']}), in Docker on the "
@@ -189,7 +191,8 @@ def project_facts(platform: dict[str, Any]) -> dict[str, Any]:
             "how_much": wc_declared.get("how_much"),
             "why": wc_declared.get("why"),
         },
-        {key: hub.get(key) for key in ("name", "where", "what", "how_much", "why")},
+        {key: hub.get(key) for key in PLATFORM_FIELDS},
+        *({key: row.get(key) for key in PLATFORM_FIELDS} for row in platform.get("other_platforms") or []),
     ]
     third_party = [
         {

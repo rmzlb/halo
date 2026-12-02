@@ -18,6 +18,7 @@
     "where": "Hugging Face Hub and Spaces",
     "why": "the competition's hosting for checkpoints, datasets and writeups"
   },
+  "other_platforms": [],
   "sm120": {
     "value": "0",
     "variable": "HALO_FLEX_SLIDING"
