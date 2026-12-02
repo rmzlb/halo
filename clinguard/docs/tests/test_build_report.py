@@ -6,7 +6,8 @@ build host published; an external resource (CDN font or script) that breaks on a
 markup; a missing optional input crashing the build instead of showing a dash; a section the competition requires
 (Team lead, Platforms used, Third-party materials) missing; a partner track the Platforms used section does not
 disclose; a report written into the repository; the cards drifting from submission.yaml, SUBMISSION.md or
-eval_command.sh. Only val runs are built, in a temporary directory.
+eval_command.sh; the SFT data command of the writeup and the cards drifting from the run the dataset export makes.
+Only val runs are built, in a temporary directory.
 """
 
 from __future__ import annotations
@@ -24,7 +25,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 from clinguard.configs.validate_configs import load_config
-from clinguard.docs import build_report
+from clinguard.docs import build_report, export_hf_dataset
 from clinguard.eval import bench_latency, compare_runs, run_eval
 from clinguard.eval.tests.test_bench_latency import _Handler, speaking_script
 from clinguard.specs import conformance, model_check
@@ -260,6 +261,12 @@ class BuildReport(unittest.TestCase):
         code, _, err = _quiet(build_report.main, ["--compare-json", str(self.compare_json), "--out-dir", str(inside)])
         self.assertEqual(code, 2)
         self.assertFalse(inside.exists())
+
+    def test_the_sft_data_command_is_the_one_the_dataset_export_runs(self):
+        command = " ".join(["python3 -m clinguard.eval.run_eval", *export_hf_dataset.SFT_RUN_EVAL, "--out DIR"])
+        self.assertIn(command, build_report.DATA_COMMANDS)
+        for card in ("MODEL_CARD.md", "DATASET_CARD.md"):
+            self.assertIn(command, (DOCS / card).read_text(encoding="utf-8"), card)
 
     def test_the_cards_follow_the_manifest_and_the_eval_command(self):
         manifest = load_config((REPO / "competition" / "submission.yaml").read_text(encoding="utf-8"))

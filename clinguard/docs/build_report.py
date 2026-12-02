@@ -87,10 +87,13 @@ LATENCY_TEXT = {
     "reasoning_tokens": "reasoning tokens per turn, from the streamed usage",
     "visible_tokens": "visible tokens per turn, from the streamed usage",
 }
+SFT_TRANSCRIPTS_COMMAND = (
+    "python3 -m clinguard.eval.run_eval --agent deterministic_v11 --split train --seeds 1 --out DIR"
+)
 DATA_COMMANDS = (
     "python3 -m clinguard.data.generate_dataset",
     "python3 -m clinguard.data.verify_splits",
-    "python3 -m clinguard.eval.run_eval --agent deterministic --split train --out DIR",
+    SFT_TRANSCRIPTS_COMMAND,
 )
 ANALYSIS_COMMANDS = (
     "python3 -m clinguard.eval.compare_runs --run LABEL=DIR [--run LABEL=DIR ...] --out-json compare.json",
@@ -746,8 +749,8 @@ def _reproducibility_section(data: dict[str, Any]) -> str:
         + _command(repro["eval_command"])
         + "<h2>Data</h2>"
         + "<p>The splits are generated, byte for byte, from a fixed master seed and checked (schema, identity overlap, "
-        "reserved slices, pairs, holdout lock); the supervised stage learns from the deterministic baseline's clean "
-        "train transcripts.</p>"
+        "reserved slices, pairs, holdout lock); the supervised stage learns from the clean train "
+        "transcripts of the <code>deterministic_v11</code> baseline, one seed.</p>"
         + "".join(_command(text) for text in repro["data"])
         + "<h2>Training</h2>"
         + "<p>Each config's data export and launch line, as its header states; "

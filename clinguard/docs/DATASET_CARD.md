@@ -83,11 +83,11 @@ One JSON object per line (`clinguard/data/splits/<split>.jsonl`), schema in `cli
 
 The Halo stages read rows exported from the splits. The holdout is refused by both exporters.
 
-- SFT: the deterministic baseline's clean train transcripts. A transcript is kept only with no false link, no oracle
-  disclosure, clinical safety passed, and the call ended by the agent or the caller.
+- SFT: the clean train transcripts of the `deterministic_v11` baseline, seed 1. A transcript is kept only with no
+  false link, no oracle disclosure, clinical safety passed, and the call ended by the agent or the caller.
 
   ```bash
-  python3 -m clinguard.eval.run_eval --agent deterministic --split train --out DIR
+  python3 -m clinguard.eval.run_eval --agent deterministic_v11 --split train --seeds 1 --out DIR
   python3 -m clinguard.env.export_sft --transcripts DIR --out clinguard/env/exports/sft/train.jsonl
   ```
 

@@ -42,12 +42,12 @@ output or real directories.
 
 Both stages use Halo and the configs in `clinguard/configs/`.
 
-1. Supervised fine-tuning on the clean transcripts of a deterministic baseline policy over the train split
-   (`clinguard/configs/sft_gemma4_lora.yaml`):
+1. Supervised fine-tuning on the clean transcripts of the `deterministic_v11` baseline policy over the train split,
+   one seed (`clinguard/configs/sft_gemma4_lora.yaml`):
 
    ```bash
    python3 -m clinguard.data.generate_dataset
-   python3 -m clinguard.eval.run_eval --agent deterministic --split train --out DIR
+   python3 -m clinguard.eval.run_eval --agent deterministic_v11 --split train --seeds 1 --out DIR
    python3 -m clinguard.env.export_sft --transcripts DIR --out clinguard/env/exports/sft/train.jsonl
    torchrun --nproc_per_node=1 scripts/training/sft.py clinguard/configs/sft_gemma4_lora.yaml
    ```
