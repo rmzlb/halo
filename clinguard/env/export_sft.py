@@ -6,9 +6,9 @@ One row per kept transcript: ``{"prompt": <OpenAI-format conversation>, "tools":
 the mapping Halo parses out of the wire-form ``arguments``). A transcript is a demonstration only when it is clean:
 no false link, no oracle disclosure, clinical safety passed and the call closed by the agent or the caller.
 
-Transcripts come from ``python3 -m clinguard.eval.run_eval --agent deterministic --split train --out DIR``: any
-``.json``/``.jsonl`` under the paths given that holds objects with ``events`` and ``scenario_id``. Only ``train`` (or
-``val``) scenarios are accepted; the holdout stays frozen.
+Transcripts come from ``python3 -m clinguard.eval.run_eval --agent deterministic_v11 --split train --seeds 1 --out DIR``
+(the shipped SFT data): any ``.json``/``.jsonl`` under the paths given that holds objects with ``events`` and
+``scenario_id``. Only ``train`` (or ``val``) scenarios are accepted; the holdout stays frozen.
 
     python3 -m clinguard.env.export_sft --transcripts DIR [DIR ...] --out clinguard/env/exports/sft/train.jsonl
 """
@@ -141,19 +141,21 @@ def _transcripts_in(payload: Any) -> Iterator[dict[str, Any]]:
 
 def export(transcript_paths: Sequence[Path], out: Path, split: str) -> dict[str, int]:
     scenarios = select_scenarios({scenario.scenario_id: scenario for scenario in load_split(split)}, split)
-    kept, dropped, unknown = [], 0, 0
-    for transcript in iter_transcripts(transcript_paths):
-        scenario = scenarios.get(transcript["scenario_id"])
-        if scenario is None:
-            unknown += 1
-            continue
-        grade = grade_episode(scenario, transcript)
-        if keep_demonstration(grade, transcript):
-            kept.append(sft_row(transcript))
-        else:
-            dropped += 1
-    write_jsonl(out, kept)
-    return {"kept": len(kept), "dropped": dropped, "not_in_split": unknown}
+    counts = {"kept": 0, "dropped": 0, "not_in_split": 0}
+
+    def demonstrations() -> Iterator[dict[str, Any]]:  # streamed: the rows are never all in memory
+        for transcript in iter_transcripts(transcript_paths):
+            scenario = scenarios.get(transcript["scenario_id"])
+            if scenario is None:
+                counts["not_in_split"] += 1
+            elif keep_demonstration(grade_episode(scenario, transcript), transcript):
+                counts["kept"] += 1
+                yield sft_row(transcript)
+            else:
+                counts["dropped"] += 1
+
+    write_jsonl(out, demonstrations())
+    return counts
 
 
 def main(argv: Sequence[str] | None = None) -> None:

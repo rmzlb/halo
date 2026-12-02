@@ -192,6 +192,7 @@ ignore = [
 "clinguard/eval/bench_latency.py" = ["T20"]
 "clinguard/docs/build_report.py" = ["T20"]
 "clinguard/docs/preflight_submission.py" = ["T20"]
+"clinguard/docs/export_hf_dataset.py" = ["T20"]
 "clinguard/eval/leak_check.py" = ["T20"]
 "clinguard/specs/model_check.py" = ["T20"]
 "clinguard/specs/conformance.py" = ["T20"]
