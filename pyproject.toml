@@ -188,6 +188,7 @@ ignore = [
 "clinguard/data/verify_splits.py" = ["T20"]
 "clinguard/eval/run_eval.py" = ["T20"]
 "clinguard/eval/regrade.py" = ["T20"]
+"clinguard/eval/compare_runs.py" = ["T20"]
 "clinguard/eval/leak_check.py" = ["T20"]
 "clinguard/env/export_grpo.py" = ["T20"]
 "clinguard/env/export_sft.py" = ["T20"]
