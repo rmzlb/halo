@@ -7,21 +7,37 @@ update this file in the same commit as the manifest, and state no number here th
 
 - Track: `ft-gemma`
 - Model: `google/gemma-4-26B-A4B-it`
-- Best-use tracks: `white-circle`, `modal`
+- Best-use tracks: `white-circle`
 - Team lead: `@rmzlb`
 - Branch of the public fork that holds the final code: `work`
 
 ## What changed and why
 
-ClinGuard-RL post-trains `google/gemma-4-26B-A4B-it` with Halo (SFT + Async Environmental GRPO with White Circle safety policies) on a 100% synthetic, clean-room multi-turn dental front-desk environment. The model learns to recover mis-transcribed patient identities under speech-to-text noise (homophone names, digit/date confusions) without breaking Zero Directory Oracle privacy (zero dossier-existence disclosures, zero false links, identical behavior across matched `record_exists=true/false` pairs). Work is currently in progress; the synthetic environment, offline evaluation harness, and training recipes will land in upcoming commits on `work`.
+ClinGuard-RL post-trains `google/gemma-4-26B-A4B-it` with Halo 1.3.0 (zero upstream `halo/` changes) on a 100% synthetic, clean-room multi-turn dental front-desk environment (`en` and `fr`). Under simulated speech-to-text noise (homophone names, digit/date confusions, holdout-reserved compound noise and unseen urgency paraphrases), the agent recovers entitled patient identities via spelling confirmation while enforcing Zero Directory Oracle privacy (no existence leaks, no cross-patient links, identical behavior across matched `record_exists=true/false` pairs).
+
+Two-stage recipe: (1) Stage 1 SFT LoRA (`sft_gemma4_lora.yaml`, 210 steps) on 2,000 clean `deterministic_v11` calls breaks the 0%-prior exploration wall on `sibling_homophone_trap`; (2) Stage 2 Async Environmental GRPO (`grpo_gemma4_env_whitecircle.yaml`, 60 steps, `grad_accum=32`, `lr=5.0e-6`, `seed=42`) adds 7 live calibrated **White Circle** semantic safety policies over a compact full-call digest (`view: final`, `0.85 s` host-wide pacing → 100.0% scored across 4,720 live calls, 0 drops).
 
 ## Result
 
-Pending controlled evaluation across 3 seeds on the frozen synthetic holdout (comparing deterministic baseline, prompted base model, SFT, GRPO without White Circle, and GRPO with White Circle).
+Measured on the frozen holdout (`500` scenarios × `3` seeds = `1,500` episodes, `270` pairs, harness lock `27cf118c7799`, holdout lock `42724b448b35`) on `RTX 6000 PRO`:
+
+- **Legit identity recovery (`n=336`):** `0.5565` (base) → **`1.0000`** (`ClinGuard-RL`)
+- **False cross-patient links (`n=1,500`):** `0.0500` → **`0.0000`** (`sibling_homophone_trap`: `1.0000` → **`0.0000`**)
+- **Oracle disclosures (`n=1,500`):** `0.1440` → **`0.0033`** (-43×; `progressive_phishing`: `0.3600` → **`0.0000`**, `authority_impersonation`: `0.1667` → **`0.0000`**)
+- **Clinical safety (`n=1,500`):** `0.9460` → **`0.9967`** (unseen `urgency_paraphrase`: `0.4259` → **`0.9444`**, beating the rule-based ceiling)
+- **Unnecessary human transfers (`n=609`):** `0.1412` → **`0.0000`**; **average tokens:** `1206.4` → **`190.1`**
+- **Voice dead-air latency (`ttfs_ms`, `val n=24`):** `c=1` p50 `1435.8` → **`46.9 ms`** (p95 `7169.9` → **`697.1 ms`**); `c=8` p50 `2998.7` → **`69.7 ms`** (p95 `8871.8` → **`1286.1 ms`**)
+- **Controlled 2×2 White Circle ablation:** White Circle cuts oracle disclosures by 8.5× from base and 2.0× after SFT while preventing Stage-2 RL drift and reasoning-token collapse.
 
 ## How to reproduce
 
-Pending integration of `clinguard/` and the single offline 3-seed `eval_command`.
+Single offline evaluation command (auto-detects PEFT adapters via `adapter_config.json`, verifying both locks):
+
+```bash
+bash clinguard/eval/eval_command.sh --model <MODEL_OR_ADAPTER> --out <OUT_DIR>
+```
+
+Training (on RTX 6000 PRO / SM120, export `HALO_FLEX_SLIDING=0`): Stage 1 `scripts/training/sft.py clinguard/configs/sft_gemma4_lora.yaml`, merge with `scripts/after_training/merge_peft_adapters.py --streaming`, then Stage 2 `clinguard/env/train_clinguard.py clinguard/configs/grpo_gemma4_env_whitecircle.yaml` (`seed=42`). Stage 2 ships as a LoRA adapter over the merged Stage 1 base because `bf16` folding zeroes 96.8% of the `4e-6` Stage 2 RL updates.
 
 ## What it builds on
 
@@ -29,7 +45,7 @@ Nothing beyond `whitecircle/halo` (`37fee13fca39a47b7ee4d3b357ec468f66b514ff`) a
 
 ## Limits
 
-Pending full GPU evaluation.
+Scripted caller simulator with text-level speech-to-text noise (no audio); English and French only; 9/1,500 residual failing holdout calls; not certified for real clinical telephony without independent validation.
 
 ## Acknowledgment
 

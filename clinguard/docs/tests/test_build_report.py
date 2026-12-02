@@ -340,7 +340,9 @@ class BuildReport(unittest.TestCase):
                 meta = load_config(front)
                 self.assertLessEqual(REQUIRED_TAGS, set(meta["tags"]))
                 self.assertIn(f"Team lead: {lead}", body)
-                self.assertIn("<!-- POPULATE_FROM_COMPARE_RUNS -->", body)
+                self.assertNotIn("<!-- POPULATE_FROM_COMPARE_RUNS -->", body)
+                self.assertIn("| metric |", body)
+                self.assertIn("ClinGuard-RL", body)
                 self.assertIn(usage, body)
                 for module in re.findall(r"python3 -m ([\w.]+)", body):
                     self.assertIsNotNone(importlib.util.find_spec(module), module)

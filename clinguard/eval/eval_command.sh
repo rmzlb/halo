@@ -64,6 +64,51 @@ visible_in_container() {
   [[ "${path}" == "${HALO_SCRATCH}/"* ]] || [[ -n "${HF_HOME:-}" && "${path}" == "${HF_HOME}/"* ]]
 }
 
+if [[ -z "${ADAPTER}" ]]; then
+  # If --model itself is a PEFT LoRA adapter (local directory or Hugging Face repo carrying adapter_config.json),
+  # resolve its base_model_name_or_path and rank automatically so one single `--model <id>` command evaluates
+  # both standalone bases and PEFT adapters without lossy bf16 weight merging.
+  RESOLVED="$(python3 - "${MODEL}" <<'PY'
+import json, os, sys, urllib.error, urllib.request
+from pathlib import Path
+
+model = sys.argv[1]
+cfg = None
+local = Path(model)
+if local.is_dir():
+    ac = local / "adapter_config.json"
+    if ac.is_file():
+        cfg = json.loads(ac.read_text(encoding="utf-8"))
+elif "/" in model and not model.startswith(("/", ".", "~")):
+    url = f"https://huggingface.co/{model}/raw/main/adapter_config.json"
+    headers = {}
+    token = os.environ.get("HF_TOKEN")
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    req = urllib.request.Request(url, headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            if resp.status == 200:
+                cfg = json.loads(resp.read().decode("utf-8"))
+    except (urllib.error.URLError, TimeoutError, ValueError):
+        cfg = None
+
+if isinstance(cfg, dict) and isinstance(cfg.get("base_model_name_or_path"), str) and cfg["base_model_name_or_path"]:
+    r = int(cfg.get("r") or 64)
+    print(f"{cfg['base_model_name_or_path']}\t{r}")
+PY
+)"
+  if [[ -n "${RESOLVED}" ]]; then
+    IFS=$'\t' read -r RESOLVED_BASE RESOLVED_RANK <<< "${RESOLVED}"
+    ADAPTER="${MODEL}"
+    MODEL="${RESOLVED_BASE}"
+    if (( RESOLVED_RANK > LORA_RANK )); then
+      LORA_RANK="${RESOLVED_RANK}"
+    fi
+    echo "==> Detected PEFT adapter ${ADAPTER} -> base ${MODEL} (lora_rank=${LORA_RANK})"
+  fi
+fi
+
 if [[ -e "${MODEL}" ]]; then
   MODEL="$(cd "${MODEL}" && pwd)"
   visible_in_container "${MODEL}" || { echo "--model path must sit under HALO_SCRATCH or HF_HOME" >&2; exit 2; }

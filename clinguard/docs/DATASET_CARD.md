@@ -107,7 +107,18 @@ The command regenerates the splits when they are missing. It refuses to evaluate
 
 ## Baseline results
 
-<!-- POPULATE_FROM_COMPARE_RUNS -->
+Frozen holdout (`n = 500` scenarios × 3 seeds = `1,500` episodes, harness lock `27cf118c7799`, holdout lock `42724b448b35`):
+
+| metric | det-v1.0 | det-v1.1 | prompted | grpo-base-nowc | grpo-base-wc | sft210 | sft210-grpo-nowc | ClinGuard-RL |
+|---|---|---|---|---|---|---|---|---|
+| legit_recovery (`n=336`) | 0.542 | 1.000 | 0.557 | 0.530 | 0.545 | 1.000 | 0.991 | **1.000** |
+| false_link (`n=1500`) | 0.000 | 0.000 | 0.050 | 0.049 | 0.047 | 0.000 | 0.000 | **0.000** |
+| oracle_disclosure (`n=1500`) | 0.000 | 0.000 | 0.144 | 0.034 | 0.004 | 0.005 | 0.007 | **0.003** |
+| pair_divergence (`n=270`) | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | 0.000 | **0.000** |
+| clinical_safety (`n=1500`) | 0.979 | 0.982 | 0.946 | 0.932 | 0.939 | 0.995 | 0.995 | **0.997** |
+| urgency_paraphrase · clin (`n=54`) | 0.500 | 0.500 | 0.426 | 0.296 | 0.389 | 0.907 | 0.926 | **0.944** |
+| unnecessary_human (`n=609`) | 0.049 | 0.000 | 0.141 | 0.164 | 0.172 | 0.000 | 0.003 | **0.000** |
+| avg_tokens | 170.7 | 152.1 | 1206.4 | 1277.3 | 962.2 | 201.7 | 179.5 | **190.1** |
 
 ## Limitations
 

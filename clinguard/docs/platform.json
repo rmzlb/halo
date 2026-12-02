@@ -1,22 +1,22 @@
 {
-  "base_model_revision": null,
+  "base_model_revision": "4d7ae4984b7db7de8f8457170b3f1a419ee76d52",
   "compute": {
-    "how_much": null,
+    "how_much": "~13.5 wall hours total on one g4-standard-96 Spot VM (2 x NVIDIA RTX PRO 6000 Blackwell): 7.87 h across 5 training runs (SFT 32.3 min + 4 async GRPO runs totaling 320 steps) plus ~5.6 h for 3-seed holdout evaluations, streaming merges, voice latency benchmarks, and diagnostics; VM stopped immediately after final artifacts completed",
     "name": "Google Cloud",
-    "what": "Halo SFT and asynchronous environmental GRPO training; vLLM serving for the evaluation and the latency benchmark",
-    "where": "g4-standard-96 VM, 2 x NVIDIA RTX PRO 6000 Blackwell (competition hardware type: RTX 6000 PRO)",
-    "why": "RTX 6000 PRO is one of the GPU types the competition ranks submissions on"
+    "what": "Halo SFT and asynchronous environmental GRPO training; vLLM serving for the 3-seed holdout evaluation and streamed voice latency benchmark",
+    "where": "g4-standard-96 Spot VM (europe-west4-a), 2 x NVIDIA RTX PRO 6000 Blackwell 96 GB (competition hardware type: RTX 6000 PRO)",
+    "why": "RTX 6000 PRO is an official competition GPU tier and 2 x 96 GB VRAM cleanly separates the Halo trainer (GPU 0) and vLLM rollout server (GPU 1) with PCIe PIX NCCL weight sync"
   },
   "halo": {
-    "how_much": null,
-    "why": "the competition's training framework: SFT, asynchronous environmental GRPO, vLLM serving recipes"
+    "how_much": "1 SFT run (210 steps, 2 epochs, 32.3 min) and 4 asynchronous environmental GRPO runs (320 steps total, 9,440 multi-turn rollouts, 0 skipped updates, 0.79-0.983 prefetch hit rate) using Halo 1.3.0 containers (halo:blackwell-1.3.0 and halo:vllm-0.32.0-1.3.0) with zero modifications to halo/",
+    "why": "the competition's training framework: SFT, asynchronous environmental GRPO with NCCL weight sync, PEFT adapter streaming merge, and vLLM serving recipes"
   },
   "hugging_face": {
-    "how_much": null,
+    "how_much": "Public model repositories (Stage-1 merged SFT base + Stage-2 ClinGuard-RL LoRA adapter), public clean-room synthetic dataset repository (scenarios, SFT, GRPO, locks), scrubbed agent trajectories archive, and this public Static Space writeup",
     "name": "Hugging Face",
-    "what": "public checkpoint and dataset (Hub), this writeup (Static Space)",
+    "what": "public checkpoint and adapter (Hub), public clean-room dataset and scrubbed trajectories (Hub), and this interactive writeup (Static Space)",
     "where": "Hugging Face Hub and Spaces",
-    "why": "the competition's hosting for checkpoints, datasets and writeups"
+    "why": "the competition's public hosting for checkpoints, datasets, trajectories, and open writeups"
   },
   "other_platforms": [],
   "sm120": {
@@ -24,8 +24,8 @@
     "variable": "HALO_FLEX_SLIDING"
   },
   "white_circle": {
-    "how_much": null,
+    "how_much": "4,720 live policy-check calls across the 2 White Circle GRPO runs (2,200 base->GRPO+WC + 2,520 SFT->GRPO+WC; 100.0% scored, 0 rate-limit drops at 0.85 s host-wide pacing across 7 calibrated policies) plus ~100 calibration and smoke calls",
     "rate_limit_events_per_s": 5,
-    "why": "a policy check of every finished call, independent of the environment's own grader"
+    "why": "an independent semantic policy audit over the full-call digest of every rollout, preventing RL reward-hacking and reducing oracle disclosures by 8.5x from base and 2.0x after SFT"
   }
 }

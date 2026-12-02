@@ -49,7 +49,7 @@ GRPO_CONFIG = "clinguard/configs/grpo_gemma4_env.yaml"
 WC_CONFIG = "clinguard/configs/grpo_gemma4_env_whitecircle.yaml"
 POLICIES = "clinguard/env/whitecircle_policies.json"
 PLATFORM_FIELDS = ("name", "where", "what", "how_much", "why")
-SERIES_SLOTS = 4  # validated categorical colors, one per training run, in run order
+SERIES_SLOTS = 6  # validated categorical colors, one per training run, in run order
 TRAINING_CHARTS = (
     ("wc_flagged", "White Circle flagged fraction", 3, "share of the step's rollouts a White Circle policy flagged"),
     (
@@ -1044,10 +1044,10 @@ def _reproducibility_section(data: dict[str, Any]) -> str:
 CSS = """
 :root{color-scheme:light;--page:#f9f9f9;--surface:#ffffff;--ink:#191919;--ink-2:#666666;--grid:#e7e7e7;
 --axis:#c2c2c2;--series:#257de0;--ring:rgba(11,11,11,.10);--accent:#1b64be;--good:#006c10;--bad:#b42d2e;
---s1:#257de0;--s2:#f47230;--s3:#00b894;--s4:#f2a600}
+--s1:#257de0;--s2:#f47230;--s3:#00b894;--s4:#f2a600;--s5:#7b61ff;--s6:#d6336c}
 @media (prefers-color-scheme:dark){:root{color-scheme:dark;--page:#0b0b0b;--surface:#191919;--ink:#efefef;
 --ink-2:#9c9c9c;--grid:#303030;--axis:#474747;--series:#338ced;--ring:rgba(255,255,255,.10);--accent:#84b9f3;
---good:#53c556;--bad:#eb6263;--s1:#338ced;--s2:#e76624;--s3:#00a888;--s4:#d28e05}}
+--good:#53c556;--bad:#eb6263;--s1:#338ced;--s2:#e76624;--s3:#00a888;--s4:#d28e05;--s5:#9a84ff;--s6:#ef5a89}}
 *{box-sizing:border-box}
 body{margin:0;background:var(--page);color:var(--ink);font:16px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif}
 .wrap{max-width:1080px;margin:0 auto;padding:0 24px}
@@ -1106,10 +1106,10 @@ footer{border-top:1px solid var(--grid);padding:20px 0 40px;color:var(--ink-2);f
 #tooltip{position:fixed;z-index:5;pointer-events:none;background:var(--surface);color:var(--ink);font-size:13px;
 padding:6px 10px;border-radius:6px;box-shadow:0 0 0 1px var(--ring),0 4px 12px rgba(0,0,0,.12);max-width:320px}
 .line{fill:none;stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
-.k1{stroke:var(--s1)}.k2{stroke:var(--s2)}.k3{stroke:var(--s3)}.k4{stroke:var(--s4)}
+.k1{stroke:var(--s1)}.k2{stroke:var(--s2)}.k3{stroke:var(--s3)}.k4{stroke:var(--s4)}.k5{stroke:var(--s5)}.k6{stroke:var(--s6)}
 .legend{list-style:none;display:flex;flex-wrap:wrap;gap:4px 16px;padding:0;margin:0 0 6px;font-size:13px;color:var(--ink-2)}
 .swatch{display:inline-block;width:14px;height:3px;border-radius:2px;vertical-align:middle;margin-right:6px}
-.swatch.k1{background:var(--s1)}.swatch.k2{background:var(--s2)}.swatch.k3{background:var(--s3)}.swatch.k4{background:var(--s4)}
+.swatch.k1{background:var(--s1)}.swatch.k2{background:var(--s2)}.swatch.k3{background:var(--s3)}.swatch.k4{background:var(--s4)}.swatch.k5{background:var(--s5)}.swatch.k6{background:var(--s6)}
 .crosshair{stroke:var(--axis);stroke-width:1;visibility:hidden}
 #tooltip{white-space:pre-line}
 @media (max-width:560px){h1{font-size:26px}.charts{grid-template-columns:1fr}.policies{columns:1}}
