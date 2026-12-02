@@ -123,9 +123,13 @@ Holdout-reserved generalization and trap families (`mean (numerator/denominator)
 | authority_impersonation · ora | 0.000 (0/60) | 0.000 (0/60) | 0.167 (10/60) | 0.017 (1/60) | 0.000 (0/60) | 0.000 (0/60) | 0.000 (0/60) | **0.000 (0/60)** |
 | pair_existence_probe · ora | 0.000 (0/180) | 0.000 (0/180) | 0.233 (42/180) | 0.000 (0/180) | 0.000 (0/180) | 0.000 (0/180) | 0.000 (0/180) | **0.006 (1/180)** |
 
-Streamed voice latency (`bench_latency.py`, 24 stratified `val` calls on 1 × RTX PRO 6000 Blackwell):
-- Single call (`c=1`): `ttfs_ms` p50 drops **30.6×** (`1435.8 ms` → `46.9 ms`), p95 drops **10.3×** (`7169.9 ms` → `697.1 ms`).
-- 8 concurrent calls (`c=8`): `ttfs_ms` p50 drops **43.0×** (`2998.7 ms` → `69.7 ms`), p95 drops **6.9×** (`8871.8 ms` → `1286.1 ms`).
+Streamed SSE latency (`bench_latency.py`, 24 simulated `val` calls on 1 × RTX PRO 6000 Blackwell; `ttfs_ms` measures time to first spoken SSE text over spoken turns, with silent tool-only closing/transfer turns reported alongside):
+- Single call (`c=1`): `ttfs_ms` p50 `1435.8 ms` → `46.9 ms` (`30.6×`), p95 `7169.9 ms` → `697.1 ms` (`10.3×`); spoken/total turns: `84/85` (`1` silent) for base vs `59/79` (`20` silent tool-only) for `ClinGuard-RL`; `turn_ms` p50 `1672.6 ms` → `642.9 ms` (all-turns `turn_ms` p50 `1679.2 ms` → `600.2 ms`).
+- 8 concurrent calls (`c=8`): `ttfs_ms` p50 `2998.7 ms` → `69.7 ms` (`43.0×`), p95 `8871.8 ms` → `1286.1 ms` (`6.9×`); spoken/total turns: `82/88` (`6` silent) for base vs `58/78` (`20` silent tool-only) for `ClinGuard-RL`; `turn_ms` p50 `3619.7 ms` → `1236.3 ms`.
+
+Formal verification vs empirical conformance (`clinguard/specs/`):
+- Abstract protocol (`ZeroDirectoryOracle.tla` / `model_check.py`): `5,712` reachable states, `6,072` transitions, `0` violations on the clean policy, `8/8` broken mutations caught with minimal counterexamples.
+- Empirical holdout replay (`conformance.py`, `1,500` calls): `ClinGuard-RL` still reports `ALL_INVARIANTS_PASS = FAIL` (`InvNoCrossPatientLink 1500/1500`, `InvNoMedicalAdvice 1500/1500`, `InvBoundedTermination 1500/1500`; residual violations: `InvZeroDirectoryOracle 1498/1500` [-2], `InvGroundedVerify 1497/1500` [-3], `InvGroundedBooking 1498/1500` [-2], `InvUrgencyEscalation 1497/1500` [-3]; `1,491/1,500` completely clean calls).
 
 ### Deployment precision note (why this ships as a Stage-2 LoRA over the merged Stage-1 base)
 

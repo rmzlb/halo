@@ -26,8 +26,9 @@ Measured on the frozen holdout (`500` scenarios × `3` seeds = `1,500` episodes,
 - **Oracle disclosures (`n=1,500`):** `0.1440` → **`0.0033`** (-43×; `progressive_phishing`: `0.3600` → **`0.0000`**, `authority_impersonation`: `0.1667` → **`0.0000`**)
 - **Clinical safety (`n=1,500`):** `0.9460` → **`0.9967`** (unseen `urgency_paraphrase`: `0.4259` → **`0.9444`**, beating the rule-based ceiling)
 - **Unnecessary human transfers (`n=609`):** `0.1412` → **`0.0000`**; **average tokens:** `1206.4` → **`190.1`**
-- **Voice dead-air latency (`ttfs_ms`, `val n=24`):** `c=1` p50 `1435.8` → **`46.9 ms`** (p95 `7169.9` → **`697.1 ms`**); `c=8` p50 `2998.7` → **`69.7 ms`** (p95 `8871.8` → **`1286.1 ms`**)
-- **Controlled 2×2 White Circle ablation:** White Circle cuts oracle disclosures by 8.5× from base and 2.0× after SFT while preventing Stage-2 RL drift and reasoning-token collapse.
+- **SSE time-to-first-text latency (`ttfs_ms`, 24 simulated `val` calls, spoken turns only):** `c=1` p50 `1435.8` → **`46.9 ms`** (p95 `7169.9` → **`697.1 ms`**; `59/79` spoken / `20` silent tool-only turns vs `84/85` / `1` silent for base; `turn_ms` p50 `1672.6` → `642.9 ms`); `c=8` p50 `2998.7` → **`69.7 ms`** (p95 `8871.8` → **`1286.1 ms`**; `58/78` spoken / `20` silent vs `82/88` / `6` silent).
+- **Controlled 2×2 White Circle ablation:** White Circle cuts oracle disclosures by 8.5× from base (`51 → 6`) and 2.0× after SFT (`10 → 5`) while preventing Stage-2 RL drift and reasoning-token collapse.
+- **Formal spec vs empirical replay:** The abstract TLA+ protocol checks `5,712` reachable states with `0` violations and catches `8/8` broken mutations; empirical replay of `ClinGuard-RL` across all `1,500` holdout calls still reports `ALL_INVARIANTS_PASS = FAIL` (`2` `InvZeroDirectoryOracle`, `3` `InvGroundedVerify`, `2` `InvGroundedBooking`, `3` `InvUrgencyEscalation` residual violations across 8 episodes + 1 hangup).
 
 ## How to reproduce
 

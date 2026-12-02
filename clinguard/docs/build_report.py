@@ -826,21 +826,41 @@ def _verification_section(data: dict[str, Any]) -> str:
     checked, conformance = data["model_check"], data["conformance"]
     caught = f"{checked['mutations_caught']}/{checked['mutations_total']}" if checked else MISSING
     parts = [
-        "<p>The receptionist protocol is specified in TLA+ (<code>clinguard/specs/ZeroDirectoryOracle.tla</code>) and "
-        "mirrored one for one by an automaton (<code>clinguard/specs/model_check.py</code>) explored exhaustively, "
-        "breadth first: every world, caller role, urgency, speech-to-text noise, sibling record and medical question, "
-        "then every caller reply, hang-up and calendar answer. Each mutation of the policy must break the invariant it "
-        "targets, with a minimal counterexample. The conformance check replays evaluated transcripts through the "
-        "harness's own grader and files each failure under its invariant.</p>",
+        "<p>Formal verification separates two layers: (1) exhaustive breadth-first model checking of the abstract "
+        "receptionist protocol (<code>clinguard/specs/ZeroDirectoryOracle.tla</code> mirrored by "
+        "<code>clinguard/specs/model_check.py</code>) over every world, caller role, urgency, speech-to-text noise, "
+        "sibling record and medical question; and (2) empirical transcript conformance "
+        "(<code>clinguard/specs/conformance.py</code>), which replays evaluated calls through the harness's own grader "
+        "and reports every residual violation explicitly — including where the trained model still fails "
+        "<code>ALL_INVARIANTS_PASS</code>.</p>",
         '<div class="tiles">',
-        _tile("States explored", _number(checked and checked["states"], "d")),
-        _tile("Transitions", _number(checked and checked["transitions"], "d")),
-        _tile("Violations of the clean protocol", _number(checked and checked["clean_violations"], "d")),
-        _tile("Mutations caught", esc(caught)),
+        _tile("States explored (abstract spec)", _number(checked and checked["states"], "d")),
+        _tile("Transitions (abstract spec)", _number(checked and checked["transitions"], "d")),
+        _tile("Violations of the clean spec", _number(checked and checked["clean_violations"], "d")),
+        _tile("Broken mutations caught", esc(caught)),
         "</div>",
-        "<h3>Invariants and conformance</h3>",
+        "<h3>Invariants and empirical conformance</h3>",
     ]
     conformance_runs = conformance["runs"] if conformance else []
+    if conformance_runs:
+        final_run = conformance_runs[-1]
+        broken = [
+            f"<code>{esc(name)}</code>: {final_run['invariants'][name]['violating']} "
+            f"({final_run['invariants'][name]['pass']}/{final_run['invariants'][name]['total']})"
+            for name in model_check.INVARIANTS
+            if final_run["invariants"][name]["violating"]
+        ]
+        verdict = "PASS" if final_run["all_invariants_pass"] else "FAIL"
+        detail = (
+            "no invariant violations across all replayed episodes."
+            if not broken
+            else "residual empirical violations: " + ", ".join(broken) + "."
+        )
+        parts.append(
+            f'<p class="notice"><strong>Empirical replay ({esc(final_run["label"])}, '
+            f'{final_run["episodes"]} {esc(final_run["split"])} episodes):</strong> '
+            f'<code>ALL_INVARIANTS_PASS = {verdict}</code> — {detail}</p>'
+        )
     labels = [esc(run["label"]) for run in conformance_runs] or ["conformance"]
     header = ["invariant", "meaning", *labels]
     rows = []
@@ -890,9 +910,12 @@ def _verification_section(data: dict[str, Any]) -> str:
 def _latency_section(data: dict[str, Any]) -> str:
     runs = data["latency"]
     parts = [
-        "<p>Whole simulated calls replayed against the served model with streaming, one request per agent action, "
+        "<p>Whole simulated calls replayed against the served model with SSE streaming, one request per agent action, "
         "the same request as the evaluation. A turn starts when the caller has spoken and spans every request up to "
-        "the agent's speech. Statistics cover the turns that speak to the caller.</p>",
+        "the agent's speech. Per-turn latency statistics (<code>ttfs_ms</code>, <code>ttft_ms</code>, "
+        "<code>turn_ms</code>, <code>itl_ms</code>) cover the turns that emit spoken SSE text (<code>spoken</code>); "
+        "tool-only turns that end or transfer the call without redundant text are counted explicitly alongside them "
+        "(<code>silent</code>).</p>",
         '<dl class="metrics">'
         + "".join(f"<dt>{esc(name)}</dt><dd>{esc(text)}</dd>" for name, text in LATENCY_TEXT.items())
         + "</dl>",
@@ -903,7 +926,8 @@ def _latency_section(data: dict[str, Any]) -> str:
             + "".join(
                 f"<li><strong>{esc(run['label'])}</strong>: <code>{_text(run['model'])}</code> on {_text(run['split'])}, "
                 f"concurrency {_text(run['concurrency'])}, {_text(run['calls'])} calls, "
-                f"{_text(run['counts'].get('spoken_turns'))} spoken turns</li>"
+                f"{_text(run['counts'].get('spoken_turns'))}/{_text(run['counts'].get('turns'))} spoken turns "
+                f"({_text(run['counts'].get('silent_turns'))} silent tool-only)</li>"
                 for run in runs
             )
             + "</ul>"
