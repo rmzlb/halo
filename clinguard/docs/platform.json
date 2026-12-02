@@ -1,0 +1,30 @@
+{
+  "base_model_revision": null,
+  "compute": {
+    "how_much": null,
+    "name": "Google Cloud",
+    "what": "Halo SFT and asynchronous environmental GRPO training; vLLM serving for the evaluation and the latency benchmark",
+    "where": "g4-standard-96 VM, 2 x NVIDIA RTX PRO 6000 Blackwell (competition hardware type: RTX 6000 PRO)",
+    "why": "RTX 6000 PRO is one of the GPU types the competition ranks submissions on"
+  },
+  "halo": {
+    "how_much": null,
+    "why": "the competition's training framework: SFT, asynchronous environmental GRPO, vLLM serving recipes"
+  },
+  "hugging_face": {
+    "how_much": null,
+    "name": "Hugging Face",
+    "what": "public checkpoint and dataset (Hub), this writeup (Static Space)",
+    "where": "Hugging Face Hub and Spaces",
+    "why": "the competition's hosting for checkpoints, datasets and writeups"
+  },
+  "sm120": {
+    "value": "0",
+    "variable": "HALO_FLEX_SLIDING"
+  },
+  "white_circle": {
+    "how_much": null,
+    "rate_limit_events_per_s": 5,
+    "why": "a policy check of every finished call, independent of the environment's own grader"
+  }
+}

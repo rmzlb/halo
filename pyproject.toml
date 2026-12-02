@@ -190,6 +190,7 @@ ignore = [
 "clinguard/eval/regrade.py" = ["T20"]
 "clinguard/eval/compare_runs.py" = ["T20"]
 "clinguard/eval/bench_latency.py" = ["T20"]
+"clinguard/docs/build_report.py" = ["T20"]
 "clinguard/eval/leak_check.py" = ["T20"]
 "clinguard/specs/model_check.py" = ["T20"]
 "clinguard/specs/conformance.py" = ["T20"]
