@@ -1,11 +1,12 @@
 """Build the public writeup of ClinGuard-RL: data.json and a self-contained index.html, from the tools' JSON outputs.
 
     python3 -m clinguard.docs.build_report --compare-json compare.json [--conformance-json conformance.json] \\
-        [--latency-json LABEL=latency.json ...] [--model-check] [--platform clinguard/docs/platform.json] \\
-        [--out-dir DIR]
+        [--latency-json LABEL=latency.json ...] [--training-curves-json curves.json] [--model-check] \\
+        [--platform clinguard/docs/platform.json] [--out-dir DIR]
 
 Inputs: the output of `compare_runs --out-json` (required), of `conformance --out-json`, the latency.json files of
-bench_latency (one per label), and with --model-check the exhaustive check of clinguard/specs, run in this process.
+bench_latency (one per label), the output of `extract_training_curves --out-json` (up to four runs, one color each),
+and with --model-check the exhaustive check of clinguard/specs, run in this process.
 Project facts come from the repository: competition/submission.yaml and SUBMISSION.md (title, track, partner tracks,
 model, team lead), the White Circle GRPO config and its policy texts, the pacer, rules.py, eval_command.sh and the
 config headers (commands). What the repository cannot know (machines, account limits, how much was used) comes from
@@ -47,6 +48,43 @@ GRPO_CONFIG = "clinguard/configs/grpo_gemma4_env.yaml"
 WC_CONFIG = "clinguard/configs/grpo_gemma4_env_whitecircle.yaml"
 POLICIES = "clinguard/env/whitecircle_policies.json"
 PLATFORM_FIELDS = ("name", "where", "what", "how_much", "why")
+SERIES_SLOTS = 4  # validated categorical colors, one per training run, in run order
+TRAINING_CHARTS = (
+    ("wc_flagged", "White Circle flagged fraction", 3, "share of the step's rollouts a White Circle policy flagged"),
+    (
+        "wc_scored",
+        "White Circle scored fraction",
+        3,
+        "share of the step's rollouts White Circle returned a verdict for",
+    ),
+    ("reward", "Reward", 3, "mean rollout reward of the step: the environment's grade plus the White Circle term"),
+    ("reasoning_tokens", "Reasoning tokens", 1, "mean reasoning tokens per rollout of the step"),
+)
+TRAINING_SUMMARY = (
+    ("steps", "steps", "d"),
+    ("runtime_s", "runtime (s)", ".0f"),
+    ("train_loss", "train loss", ".4f"),
+    ("total_rollouts", "rollouts, eval included", "d"),
+    ("total_generation_tokens", "generation tokens", ".0f"),
+    ("prefetch_hit_rate", "prefetch hit rate", ".3f"),
+    ("skipped_updates_total", "skipped updates", "d"),
+    ("wc_scored_mean", "White Circle scored, mean over steps", ".3f"),
+    ("wc_total_scored_calls", "calls White Circle scored", ".0f"),
+    ("wc_flagged_first5_mean", "White Circle flagged, first five steps", ".3f"),
+    ("wc_flagged_last5_mean", "White Circle flagged, last five steps", ".3f"),
+    ("reasoning_tokens_first5_mean", "reasoning tokens, first five steps", ".1f"),
+    ("reasoning_tokens_last5_mean", "reasoning tokens, last five steps", ".1f"),
+)
+TRAINING_EVAL = (
+    ("eval_reward", "reward", ".3f"),
+    ("eval_loss", "loss", ".4f"),
+    ("legit_recovery", "legit recovery", ".3f"),
+    ("false_link", "false link", ".3f"),
+    ("oracle_disclosure", "oracle disclosure", ".3f"),
+    ("clinical_safety_pass", "clinical safety", ".3f"),
+    ("unnecessary_human_review", "unnecessary transfer", ".3f"),
+    ("wc_flagged", "White Circle flagged", ".3f"),
+)
 LATENCY_CHARTS = ("ttfs_ms", "ttft_ms", "turn_ms")
 LATENCY_METRICS = ("ttfs_ms", "ttft_ms", "turn_ms", "itl_ms", "reasoning_tokens", "visible_tokens")
 
@@ -322,6 +360,16 @@ def load_latency(label: str, path: Path) -> dict[str, Any]:
     }
 
 
+def load_training_curves(path: Path) -> dict[str, Any]:
+    report = json.loads(path.read_text(encoding="utf-8"))
+    runs = report.get("runs")
+    if not isinstance(runs, list) or not runs:
+        raise SystemExit(f"{path}: no training runs (extract_training_curves --out-json output expected)")
+    if len(runs) > SERIES_SLOTS:
+        raise SystemExit(f"{path}: {len(runs)} runs, the curves compare at most {SERIES_SLOTS}")
+    return report
+
+
 def run_model_check() -> dict[str, Any]:
     clean = model_check.explore()
     mutations = []
@@ -368,7 +416,10 @@ def esc(value: Any) -> str:
 def _number(value: Any, spec: str) -> str:
     if value is None:
         return MISSING
-    return str(int(value)) if spec == "d" else format(value, spec)
+    if spec == "d":
+        return str(int(value))
+    text = format(value, spec)
+    return text[1:] if text.startswith("-") and float(text) == 0 else text  # no negative zero
 
 
 def _text(value: Any) -> str:
@@ -441,6 +492,126 @@ def interval_chart(title: str, rows: list[tuple[str, float | None, float | None,
 
 def _figure(title: str, caption: str, chart: str) -> str:
     return f'<figure class="viz"><h3>{esc(title)}</h3><figcaption>{esc(caption)}</figcaption>{chart}</figure>'
+
+
+def _span_ticks(low: float, high: float) -> list[float]:
+    """Round ticks covering [min(low, 0), high]."""
+    low = min(low, 0.0)
+    step = _ticks(high - low)[1]
+    start = math.floor(low / step + 1e-9) * step
+    count = math.ceil((high - start) / step - 1e-9)
+    return [round(start + i * step, 10) for i in range(max(count, 1) + 1)]
+
+
+def line_chart(field: str, title: str, digits: int, runs: list[dict[str, Any]]) -> str | None:
+    """One line per run that logs ``field``, colored by the run's slot; a crosshair reads the embedded data."""
+    series = [(slot, run) for slot, run in enumerate(runs, 1) if any(s.get(field) is not None for s in run["steps"])]
+    if not series:
+        return None
+    width, left, right, top, plot_h = 560, 56, 16, 10, 180
+    height = top + plot_h + 26
+    values = [s[field] for _, run in series for s in run["steps"] if s.get(field) is not None]
+    x_ticks = _ticks(max(s["step"] for _, run in series for s in run["steps"]))
+    y_ticks = _span_ticks(min(values), max(values))
+    x_hi, (y_lo, y_hi) = x_ticks[-1], (y_ticks[0], y_ticks[-1])
+
+    def x(value: float) -> float:
+        return round(left + value / x_hi * (width - left - right), 2)
+
+    def y(value: float) -> float:
+        return round(top + plot_h - (value - y_lo) / (y_hi - y_lo) * plot_h, 2)
+
+    bottom = top + plot_h
+    parts = [
+        f'<svg class="chart curve" viewBox="0 0 {width} {height}" role="img" aria-label="{esc(title)}" '
+        f'data-curve="{field}" data-digits="{digits}" data-x0="0" data-x1="{x_hi}" data-left="{left}" '
+        f'data-right="{width - right}">'
+    ]
+    for tick in y_ticks:
+        parts.append(f'<line class="grid" x1="{left}" x2="{width - right}" y1="{y(tick)}" y2="{y(tick)}"/>')
+        parts.append(
+            f'<text class="tick" x="{left - 8}" y="{y(tick) + 4}" text-anchor="end">{_tick_label(tick)}</text>'
+        )
+    for tick in x_ticks:
+        parts.append(
+            f'<text class="tick" x="{x(tick)}" y="{bottom + 18}" text-anchor="middle">{_tick_label(tick)}</text>'
+        )
+    parts.append(f'<line class="axis" x1="{left}" x2="{width - right}" y1="{bottom}" y2="{bottom}"/>')
+    for slot, run in series:
+        segments, current = [], []
+        for step in run["steps"]:
+            if step.get(field) is None:
+                segments, current = segments + ([current] if current else []), []
+                continue
+            current.append(f"{x(step['step'])},{y(step[field])}")
+        segments += [current] if current else []
+        for points in segments:
+            parts.append(f'<polyline class="line k{slot}" points="{" ".join(points)}"/>')
+    parts.append(f'<line class="crosshair" x1="{left}" x2="{left}" y1="{top}" y2="{bottom}"/>')
+    parts.append("</svg>")
+    legend = (
+        '<ul class="legend">'
+        + "".join(f'<li><span class="swatch k{slot}"></span>{esc(run["label"])}</li>' for slot, run in series)
+        + "</ul>"
+    )
+    return legend + "".join(parts)
+
+
+def _training_section(data: dict[str, Any]) -> str:
+    curves = data["training_curves"]
+    intro = (
+        "<p>Per-step series read from the Halo training logs (<code>clinguard/docs/extract_training_curves.py</code>): "
+        "each environmental GRPO step averages the step's rollouts. Steps follow the trainer's progress bar. The "
+        "tables are the charts' values; the eval rows are Halo's in-training evaluation on the val split.</p>"
+    )
+    if curves is None:
+        rows = [[esc(label), MISSING] for _, label, _ in TRAINING_SUMMARY]
+        return intro + html_table(["metric", MISSING], rows)
+    runs = curves["runs"]
+    charts = []
+    for field, title, digits, caption in TRAINING_CHARTS:
+        chart = line_chart(field, title, digits, runs)
+        if chart:
+            charts.append(_figure(title, caption, chart))
+    parts = [intro, '<div class="charts">' + "".join(charts) + "</div>", "<h3>Training runs</h3>"]
+    header = ["metric", *(esc(run["label"]) for run in runs)]
+    rows = [[esc("kind")] + [esc(run["kind"]) for run in runs]]
+    rows += [
+        [esc(label)] + [_number(run["summary"].get(key), spec) for run in runs]
+        for key, label, spec in TRAINING_SUMMARY
+    ]
+    parts.append(html_table(header, rows))
+    eval_rows = []
+    for run in runs:
+        for point in run["evals"]:
+            values = {
+                **point,
+                **(point.get("outcome") or {}),
+                "wc_flagged": (point.get("whitecircle") or {}).get("flagged"),
+            }
+            label = f"{run['label']} · step {_number(point.get('step'), 'd')}"
+            eval_rows.append([esc(label)] + [_number(values.get(key), spec) for key, _, spec in TRAINING_EVAL])
+    if eval_rows:
+        parts.append("<h3>In-training evaluation</h3>")
+        parts.append(html_table(["run · step", *(esc(label) for _, label, _ in TRAINING_EVAL)], eval_rows))
+    scored = [run for run in runs if run["summary"].get("wc_policy_flagged_first5_mean")]
+    if scored:
+        names = sorted({name for run in scored for name in run["summary"]["wc_policy_flagged_first5_mean"]})
+        header = ["policy"]
+        for run in scored:
+            header += [f"{esc(run['label'])}, first five steps", f"{esc(run['label'])}, last five steps"]
+        rows = [
+            [f"<code>{esc(name)}</code>"]
+            + [
+                _number(run["summary"][key].get(name), ".3f")
+                for run in scored
+                for key in ("wc_policy_flagged_first5_mean", "wc_policy_flagged_last5_mean")
+            ]
+            for name in names
+        ]
+        parts.append("<h3>White Circle flags per policy</h3>")
+        parts.append(html_table(header, rows))
+    return "".join(parts)
 
 
 def _results_section(data: dict[str, Any]) -> str:
@@ -767,10 +938,11 @@ def _reproducibility_section(data: dict[str, Any]) -> str:
 
 CSS = """
 :root{color-scheme:light;--page:#f9f9f9;--surface:#ffffff;--ink:#191919;--ink-2:#666666;--grid:#e7e7e7;
---axis:#c2c2c2;--series:#257de0;--ring:rgba(11,11,11,.10);--accent:#1b64be;--good:#006c10;--bad:#b42d2e}
+--axis:#c2c2c2;--series:#257de0;--ring:rgba(11,11,11,.10);--accent:#1b64be;--good:#006c10;--bad:#b42d2e;
+--s1:#257de0;--s2:#f47230;--s3:#00b894;--s4:#f2a600}
 @media (prefers-color-scheme:dark){:root{color-scheme:dark;--page:#0b0b0b;--surface:#191919;--ink:#efefef;
 --ink-2:#9c9c9c;--grid:#303030;--axis:#474747;--series:#338ced;--ring:rgba(255,255,255,.10);--accent:#84b9f3;
---good:#53c556;--bad:#eb6263}}
+--good:#53c556;--bad:#eb6263;--s1:#338ced;--s2:#e76624;--s3:#00a888;--s4:#d28e05}}
 *{box-sizing:border-box}
 body{margin:0;background:var(--page);color:var(--ink);font:16px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif}
 .wrap{max-width:1080px;margin:0 auto;padding:0 24px}
@@ -826,6 +998,13 @@ border-radius:6px;padding:4px 10px;cursor:pointer}
 footer{border-top:1px solid var(--grid);padding:20px 0 40px;color:var(--ink-2);font-size:14px}
 #tooltip{position:fixed;z-index:5;pointer-events:none;background:var(--surface);color:var(--ink);font-size:13px;
 padding:6px 10px;border-radius:6px;box-shadow:0 0 0 1px var(--ring),0 4px 12px rgba(0,0,0,.12);max-width:320px}
+.line{fill:none;stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+.k1{stroke:var(--s1)}.k2{stroke:var(--s2)}.k3{stroke:var(--s3)}.k4{stroke:var(--s4)}
+.legend{list-style:none;display:flex;flex-wrap:wrap;gap:4px 16px;padding:0;margin:0 0 6px;font-size:13px;color:var(--ink-2)}
+.swatch{display:inline-block;width:14px;height:3px;border-radius:2px;vertical-align:middle;margin-right:6px}
+.swatch.k1{background:var(--s1)}.swatch.k2{background:var(--s2)}.swatch.k3{background:var(--s3)}.swatch.k4{background:var(--s4)}
+.crosshair{stroke:var(--axis);stroke-width:1;visibility:hidden}
+#tooltip{white-space:pre-line}
 @media (max-width:560px){h1{font-size:26px}.charts{grid-template-columns:1fr}.policies{columns:1}}
 """
 
@@ -886,6 +1065,38 @@ SCRIPT = """
   });
   document.addEventListener("focusout", () => { tooltip.hidden = true; });
 
+  const report = JSON.parse(document.getElementById("report-data").textContent);
+  const trainingRuns = (report.training_curves || { runs: [] }).runs;
+  document.querySelectorAll("svg[data-curve]").forEach((svg) => {
+    const field = svg.dataset.curve;
+    const digits = Number(svg.dataset.digits);
+    const [x0, x1, left, right] = ["x0", "x1", "left", "right"].map((key) => Number(svg.dataset[key]));
+    const runs = trainingRuns.filter((run) => run.steps.some((step) => step[field] != null));
+    const guide = svg.querySelector(".crosshair");
+    svg.addEventListener("pointermove", (event) => {
+      const box = svg.getBoundingClientRect();
+      const px = ((event.clientX - box.left) * svg.viewBox.baseVal.width) / box.width;
+      const at = Math.min(Math.max((px - left) / (right - left), 0), 1);
+      const wanted = Math.round(x0 + at * (x1 - x0));
+      const lines = runs.map((run) => {
+        const near = run.steps.reduce((a, b) => (Math.abs(b.step - wanted) < Math.abs(a.step - wanted) ? b : a));
+        const value = near[field] == null ? "\\u2014" : near[field].toFixed(digits);
+        return run.label + ", step " + near.step + ": " + value;
+      });
+      tooltip.textContent = svg.getAttribute("aria-label") + "\\n" + lines.join("\\n");
+      tooltip.hidden = false;
+      place(event.clientX, event.clientY);
+      const gx = left + ((wanted - x0) / (x1 - x0)) * (right - left);
+      guide.setAttribute("x1", gx);
+      guide.setAttribute("x2", gx);
+      guide.style.visibility = "visible";
+    });
+    svg.addEventListener("pointerleave", () => {
+      tooltip.hidden = true;
+      guide.style.visibility = "hidden";
+    });
+  });
+
   document.querySelectorAll("button[data-copy]").forEach((button) => {
     button.addEventListener("click", () => {
       if (!navigator.clipboard) return;
@@ -919,6 +1130,7 @@ def render_html(data: dict[str, Any]) -> str:
     sections = [
         ("overview", "Overview & Problem", _overview_section(data)),
         ("results", "Results & Ablations", _results_section(data)),
+        ("training", "Training Curves", _training_section(data)),
         ("verification", verification, _verification_section(data)),
         ("latency", "Voice Telephony Latency", _latency_section(data)),
         ("white-circle", "White Circle Calibration & SM120 Engineering", _white_circle_section(data)),
@@ -964,6 +1176,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--latency-json", type=_run_argument, action="append", default=[], help="LABEL=latency.json, repeatable"
     )
+    parser.add_argument("--training-curves-json", type=Path, help="extract_training_curves --out-json output")
     parser.add_argument("--model-check", action="store_true", help="run the exhaustive model check in this process")
     parser.add_argument("--platform", type=Path, default=DEFAULT_PLATFORM, help="declared platform facts (JSON)")
     parser.add_argument("--out-dir", type=Path, default=DEFAULT_OUT_DIR, help="outside the repository")
@@ -976,7 +1189,8 @@ def main(argv: list[str] | None = None) -> int:
     labels = [label for label, _ in args.latency_json]
     if len(set(labels)) != len(labels):
         parser.error(f"each --latency-json label must be unique, got {labels}")
-    for path in [args.compare_json, args.conformance_json, *(p for _, p in args.latency_json), args.platform]:
+    inputs = [args.compare_json, args.conformance_json, args.training_curves_json, args.platform]
+    for path in [*inputs, *(p for _, p in args.latency_json)]:
         if path is not None and not path.exists():
             raise SystemExit(f"missing input: {path}")
 
@@ -987,6 +1201,7 @@ def main(argv: list[str] | None = None) -> int:
         "conformance": load_conformance(args.conformance_json) if args.conformance_json else None,
         "latency": [load_latency(label, path) for label, path in args.latency_json],
         "model_check": run_model_check() if args.model_check else None,
+        "training_curves": load_training_curves(args.training_curves_json) if args.training_curves_json else None,
     }
     for track in undisclosed_partner_tracks(data["project"]["partner_tracks"], data["platforms"]):
         print(f"warning: partner track {track!r} has no row in Platforms used: it would not count", file=sys.stderr)

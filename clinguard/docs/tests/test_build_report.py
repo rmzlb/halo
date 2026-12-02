@@ -6,8 +6,8 @@ build host published; an external resource (CDN font or script) that breaks on a
 markup; a missing optional input crashing the build instead of showing a dash; a section the competition requires
 (Team lead, Platforms used, Third-party materials) missing; a partner track the Platforms used section does not
 disclose; a report written into the repository; the cards drifting from submission.yaml, SUBMISSION.md or
-eval_command.sh; the SFT data command of the writeup and the cards drifting from the run the dataset export makes.
-Only val runs are built, in a temporary directory.
+eval_command.sh; training curves passed but not embedded; the SFT data command of the writeup and the cards drifting
+from the run the dataset export makes. Only val runs are built, in a temporary directory.
 """
 
 from __future__ import annotations
@@ -25,7 +25,8 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 from clinguard.configs.validate_configs import load_config
-from clinguard.docs import build_report, export_hf_dataset
+from clinguard.docs import build_report, export_hf_dataset, extract_training_curves
+from clinguard.docs.tests.test_extract_training_curves import GRPO_LOG, SFT_LOG
 from clinguard.eval import bench_latency, compare_runs, run_eval
 from clinguard.eval.tests.test_bench_latency import _Handler, speaking_script
 from clinguard.specs import conformance, model_check
@@ -139,6 +140,12 @@ class BuildReport(unittest.TestCase):
         cls.conformance_json = root / "conformance.json"
         assert _quiet(conformance.main, [*runs, "--out-json", str(cls.conformance_json)])[0] == 0
         cls.latency_json = cls.bench_latency(root / "latency")
+        cls.curves_json = root / "curves.json"
+        logs = []
+        for label, text in (("sft", SFT_LOG), ("grpo-wc", GRPO_LOG)):
+            (root / f"{label}.log").write_text(text, encoding="utf-8")
+            logs += ["--run", f"{label}={root / f'{label}.log'}"]
+        assert _quiet(extract_training_curves.main, [*logs, "--out-json", str(cls.curves_json)])[0] == 0
 
         cls.full = root / "full"
         argv = [
@@ -148,6 +155,8 @@ class BuildReport(unittest.TestCase):
             str(cls.conformance_json),
             "--latency-json",
             f"sft210={cls.latency_json}",
+            "--training-curves-json",
+            str(cls.curves_json),
             "--model-check",
             "--out-dir",
             str(cls.full),
@@ -218,6 +227,7 @@ class BuildReport(unittest.TestCase):
         self.assertTrue(all(m["caught"] and m["steps"] == len(m["trace"]) - 1 for m in mutations))
         latency = json.loads(self.latency_json.read_text(encoding="utf-8"))
         self.assertEqual(data["latency"][0]["summary"], latency["summary"])
+        self.assertEqual(data["training_curves"], json.loads(self.curves_json.read_text(encoding="utf-8")))
         for name in ("data.json", "index.html"):
             text = (self.full / name).read_text(encoding="utf-8")
             self.assertNotIn(self.tmp.name, text, name)
@@ -242,12 +252,21 @@ class BuildReport(unittest.TestCase):
         for platform in data["platforms"]:
             self.assertIn(platform["name"], text)
         self.assertIn(data["third_party"][0]["name"], text)
-        for tab in ("Overview", "Results", "Formal Verification", "Latency", "White Circle", "Reproducibility"):
+        for tab in (
+            "Overview",
+            "Results",
+            "Training",
+            "Formal Verification",
+            "Latency",
+            "White Circle",
+            "Reproducibility",
+        ):
             self.assertIn(tab, text)
 
     def test_missing_optional_inputs_show_a_dash(self):
         _, data, parsed = self.page(self.minimal)
-        self.assertEqual((data["conformance"], data["latency"], data["model_check"]), (None, [], None))
+        optional = (data["conformance"], data["latency"], data["model_check"], data["training_curves"])
+        self.assertEqual(optional, (None, [], None, None))
         self.assertIn(build_report.MISSING, parsed.texts)
 
     def test_an_undisclosed_partner_track_is_reported(self):
