@@ -1,15 +1,20 @@
 # ClinGuard-RL Stage 2: async GRPO of Gemma 4 26B-A4B (LoRA) in the clinguard environment, environment reward only.
-# Modelled on Halo's examples/grpo/environmental/gemma4/vllm/gemma4-26b-a4b-code-contests-lora-ep1.yaml.
+# Modelled on Halo's examples/grpo/environmental/gemma4/vllm/gemma4-26b-a4b-code-contests-lora-ep1.yaml; every key is
+# a root key of the dataclasses scripts/training/grpo/environmental.py parses (EnvironmentConfig included: its
+# environment_type / rewards / max_turns / environment_kwargs are root keys, never a nested block).
+# Gate: python3 -m clinguard.configs.validate_configs clinguard/configs/grpo_gemma4_env.yaml
 #
 # Data: python3 -m clinguard.env.export_grpo --out-dir clinguard/env/exports/grpo --seeds 1,2,3 --save-to-disk
 #       (Halo reads a train+test pair only from a save_to_disk directory; a single JSONL is one split, see below)
-# Server (1 GPU):
-#   VLLM_MODEL=google/gemma-4-26B-A4B-it VLLM_CUDA_DEVICES=0 VLLM_TOOL_PARSER=gemma4 VLLM_REASONING_PARSER=gemma4 \
-#   VLLM_CHAT_TEMPLATE=/jinja-templates/gemma4/gemma4-reasoning-effort.jinja HALO_SCRATCH=<scratch dir> \
+# Topology, default 2 GPUs: GPU 1 serves (vLLM, TP=1), GPU 0 trains (torchrun --nproc_per_node=1); more GPUs through
+# TRAIN_GPUS. clinguard/configs/smoke_gpu.sh holds the exact compose and torchrun lines; in short:
+#   HALO_SCRATCH=<volume> VLLM_IMAGE=halo:vllm-0.32.0-1.3.0 VLLM_MODEL=google/gemma-4-26B-A4B-it VLLM_CUDA_DEVICES=1 \
+#   VLLM_TP=1 VLLM_TOOL_PARSER=gemma4 VLLM_REASONING_PARSER=gemma4 \
+#   VLLM_CHAT_TEMPLATE=/jinja-templates/gemma4/gemma4-reasoning-effort.jinja \
 #   docker compose -f docker-compose.vllm.yml up -d vllm-server
-# Trainer (2 GPUs, disjoint from the server):
-#   CUDA_VISIBLE_DEVICES=1,2 torchrun --nproc_per_node=2 clinguard/env/train_clinguard.py clinguard/configs/grpo_gemma4_env.yaml
-# Start from the Stage 1 adapter: --model_name_or_path=checkpoints/clinguard-sft-gemma4-26b-a4b-lora (merged) or keep the base.
+#   docker compose -f docker-compose.vllm.yml run --rm --no-deps -e CUDA_VISIBLE_DEVICES=0 -e PYTHONPATH=/workspace \
+#   training torchrun --nproc_per_node=1 clinguard/env/train_clinguard.py clinguard/configs/grpo_gemma4_env.yaml
+# Start from the Stage 1 adapter: --model_name_or_path=<merged Stage 1 checkpoint>, or keep the base.
 # Fallback without `datasets` save_to_disk: --dataset=clinguard/env/exports/grpo/train.jsonl --eval_strategy=no --eval_on_start=false
 
 model_name_or_path: google/gemma-4-26B-A4B-it
@@ -39,15 +44,17 @@ context_fields:
 max_prompt_length: null
 save_completions: true
 
-environment:
-  environment_type: clinguard
-  # Halo counts every assistant message (tool rounds included); the session itself ends the call at 8 spoken turns.
-  max_turns: 42
-  environment_kwargs:
-    splits:
-      - train
-      - val
-    max_length_cutoff_recoveries: 2
+# Environment (EnvironmentConfig root keys). Halo counts every assistant message as a turn (tool rounds included);
+# the session itself ends the call at 8 spoken turns. Generation settings equal the eval harness: reasoning_effort =
+# rules.REASONING_EFFORT, rollout_max_tokens = rules.MAX_TOKENS_PER_TURN (the gate checks both).
+environment_type: clinguard
+max_turns: 42
+environment_kwargs:
+  splits:
+    - train
+    - val
+  reasoning_effort: low
+  max_length_cutoff_recoveries: 2
 
 # Async rollouts against the vLLM server.
 rollout_server_url: http://localhost:8000
@@ -87,7 +94,7 @@ isr_opsm_delta: 0.05
 skip_update_masked_frac: 0.4
 early_stop_on_skipped_updates: true
 
-# Per-rank batch (1 x 16) holds two groups of 8; two ranks make 32 episodes per step.
+# Per-rank batch (1 x 16) holds two groups of 8: 16 episodes per step on one trainer GPU, 32 on two.
 per_device_train_batch_size: 1
 per_device_eval_batch_size: 1
 gradient_accumulation_steps: 16
@@ -95,14 +102,11 @@ max_steps: 150
 learning_rate: 3.0e-6
 lr_scheduler_type: cosine
 warmup_steps: 10
-bf16: true
-gradient_checkpointing: true
 gradient_checkpointing_kwargs:
   use_reentrant: true
 fp32_grad_reduce: true
 
 output_dir: checkpoints/clinguard-grpo-gemma4-26b-a4b-lora
-save_strategy: steps
 save_steps: 25
 save_total_limit: 4
 eval_strategy: steps

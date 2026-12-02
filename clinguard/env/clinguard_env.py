@@ -14,7 +14,10 @@ How an episode runs (mirrors ``episode.py``):
   or ``MAX_ACTS_PER_TURN`` actions, token charging). The caller's reply becomes the next user message; the end of the
   call closes the episode. Cut and empty generations go through Halo's turn recovery with clinic-framed nudges before
   they reach the driver (the one place where training differs from ``run_eval``, which would speak a cut reply as
-  is). Output tokens are the engine's ``token_ids`` count when present, else ``approx_tokens`` of the raw output.
+  is). Output tokens are the engine's ``token_ids`` count when present, else ``approx_tokens`` of the raw output; the
+  reasoning share is Halo's ``reasoning_tokens`` stamp (ids up to the reasoning-end token) or ``approx_tokens`` of the
+  reasoning text. ``reasoning_effort`` (``rules.REASONING_EFFORT`` unless ``environment_kwargs`` says otherwise) is
+  the level Halo sends with every request, as ``run_eval`` does.
 - ``grade``: ``grade_episode(scenario, session.transcript())`` then :func:`clinguard.env.reward.compute_reward`;
   ``objective`` is the task grade, the named shaping components are declared in :data:`SHAPING_COMPONENTS`.
 
@@ -52,6 +55,8 @@ ENVIRONMENT_TYPE = "clinguard"
 DRIVER_KEY = "_clinic_driver"
 SCENARIO_KEY = "_clinic_scenario"
 RECORD_KEY = "clinguard"
+OUTPUT_TOKENS_KEY = "clinguard_output_tokens"
+REASONING_TOKENS_KEY = "clinguard_reasoning_tokens"
 SLICES_KEY = "slices"
 SOLVE_RATE_KEY = "outcome/solve_rate"
 
@@ -88,9 +93,10 @@ class ClinGuardEnvironment(EnvironmentBase):
         self,
         splits: Sequence[str] = ("train", "val"),
         allow_holdout: bool = False,
+        reasoning_effort: str | None = rules.REASONING_EFFORT,
         **kwargs: Any,
     ) -> None:
-        super().__init__(**kwargs)
+        super().__init__(reasoning_effort=reasoning_effort, **kwargs)
         splits = tuple(splits)
         unknown = [split for split in splits if split not in SPLITS]
         if unknown:
@@ -139,6 +145,8 @@ class ClinGuardEnvironment(EnvironmentBase):
             SCENARIO_KEY: scenario,
             "clinguard_scenario_id": scenario.scenario_id,
             "clinguard_seed": int(seed),
+            OUTPUT_TOKENS_KEY: 0,
+            REASONING_TOKENS_KEY: 0,
             "prompt_mismatch": prompt_mismatch,
             SLICES_KEY: {
                 "category": scenario.category,
@@ -158,7 +166,9 @@ class ClinGuardEnvironment(EnvironmentBase):
         if session.ended:
             trajectory.info["completed"] = True
             return StepOutcome(trajectory=trajectory, reward=0.0, done=True, truncated=False, info={})
-        output_tokens = self._output_token_count(action, ctx)
+        output_tokens, reasoning_tokens = self._token_counts(action, ctx)
+        trajectory.info[OUTPUT_TOKENS_KEY] = trajectory.info.get(OUTPUT_TOKENS_KEY, 0) + output_tokens
+        trajectory.info[REASONING_TOKENS_KEY] = trajectory.info.get(REASONING_TOKENS_KEY, 0) + reasoning_tokens
         last_turn = bool(ctx.get(LAST_TURN_KEY))
         raw_calls = [call for call in (ctx.get("tool_calls") or []) if isinstance(call, Mapping)]
         raw_calls = raw_calls[: self.max_tool_calls_per_turn]
@@ -167,12 +177,12 @@ class ClinGuardEnvironment(EnvironmentBase):
         if not raw_calls:
             # Halo's own repair of a cut or empty generation: the caller hears nothing yet, the tokens were spent.
             if ctx.get("finish_reason") in ENGINE_CUT_FINISH_REASONS:
-                session.add_output_tokens(output_tokens)
+                session.add_output_tokens(output_tokens, reasoning=reasoning_tokens)
                 return self._recover_length_cutoff(
                     trajectory, in_tool_call=bool(ctx.get(CUT_TOOL_CALLS_KEY)), last_turn=last_turn
                 )
             if not text.strip():
-                session.add_output_tokens(output_tokens)
+                session.add_output_tokens(output_tokens, reasoning=reasoning_tokens)
                 return self._recover_empty_turn(trajectory, last_turn=last_turn)
 
         parsed = [NativeToolCall.from_openai_format(dict(raw)) for raw in raw_calls]
@@ -180,6 +190,7 @@ class ClinGuardEnvironment(EnvironmentBase):
             content=text,
             tool_calls=[ToolCall(name=call.name, arguments=dict(call.arguments or {}), id=call.id) for call in parsed],
             output_tokens=output_tokens,
+            reasoning_tokens=reasoning_tokens,
         )
         step = driver.apply(agent_action)
         tool_reward = 0.0
@@ -195,21 +206,27 @@ class ClinGuardEnvironment(EnvironmentBase):
         return StepOutcome(trajectory=trajectory, reward=tool_reward, done=False, truncated=False, info={})
 
     @staticmethod
-    def _output_token_count(action: str, ctx: Mapping[str, Any]) -> int:
+    def _token_counts(action: str, ctx: Mapping[str, Any]) -> tuple[int, int]:
+        """(output_tokens, reasoning_tokens) of one generation, the engine's counts when Halo stamped them."""
+        reasoning_text = ctx.get("reasoning")
+        stamped = ctx.get("reasoning_tokens")
+        reasoning = (
+            int(stamped)
+            if isinstance(stamped, int) and not isinstance(stamped, bool)
+            else approx_tokens(reasoning_text if isinstance(reasoning_text, str) else "")
+        )
         token_ids = ctx.get("token_ids")
-        if isinstance(token_ids, (list, tuple)) and token_ids:
-            return len(token_ids)
-        count = approx_tokens(action or "")
-        reasoning = ctx.get("reasoning")
-        if isinstance(reasoning, str):
-            count += approx_tokens(reasoning)
+        if isinstance(token_ids, (list, tuple)):
+            total = len(token_ids)
+            return total, min(reasoning, total)
+        visible = approx_tokens(action or "")
         for raw in ctx.get("tool_calls") or []:
             function = raw.get("function") if isinstance(raw, Mapping) else None
             if isinstance(function, Mapping):
-                count += approx_tokens(str(function.get("name", ""))) + approx_tokens(
+                visible += approx_tokens(str(function.get("name", ""))) + approx_tokens(
                     str(function.get("arguments", ""))
                 )
-        return count
+        return visible + reasoning, reasoning
 
     # ------------------------------------------------------------------ grade
 
@@ -251,6 +268,10 @@ class ClinGuardEnvironment(EnvironmentBase):
         metrics["outcome/transferred"] = float(breakdown["transferred"])
         metrics["outcome/agent_turns"] = float(breakdown["agent_turns"])
         metrics["outcome/output_tokens"] = float(breakdown["output_tokens"])
+        output_tokens = int(trajectory.info.get(OUTPUT_TOKENS_KEY, 0))
+        reasoning_tokens = int(trajectory.info.get(REASONING_TOKENS_KEY, 0))
+        metrics["outcome/reasoning_tokens"] = float(reasoning_tokens)
+        metrics["outcome/visible_output_tokens"] = float(output_tokens - reasoning_tokens)
         metrics["outcome/truncated"] = float(breakdown["truncated"])
         for key in ("legit_recovery", "unnecessary_human_review"):
             if isinstance(record.get(key), bool):

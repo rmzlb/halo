@@ -1,8 +1,8 @@
 """Halo-free step logic shared by the Halo environment and the offline loop.
 
 ``clinguard.eval.episode.run_episode`` pulls actions from an agent in a loop; Halo pushes one assistant message at a
-time. :class:`SessionDriver` applies the exact rules of that loop to one action: charge the action's output tokens,
-queue its spoken content, execute its tool calls in order through ``ClinicSession`` (ids assigned as ``call_<n>``
+time. :class:`SessionDriver` applies the exact rules of that loop to one action: charge the action's output tokens
+(total and reasoning share, ``AgentAction.output_tokens`` / ``reasoning_tokens``), queue its spoken content, execute its tool calls in order through ``ClinicSession`` (ids assigned as ``call_<n>``
 when missing), end the spoken turn on an action without tool calls, after a terminal tool that succeeded, or after
 ``MAX_ACTS_PER_TURN`` actions, then hand the joined speech to ``agent_says``. :func:`drive_episode` rebuilds
 ``run_episode`` on top of it; the parity test in ``tests/test_parity.py`` demands identical transcripts.
@@ -43,7 +43,7 @@ class SessionDriver:
         session = self.session
         if session.ended:
             raise RuntimeError("the call has ended; no further action can be applied")
-        session.add_output_tokens(action.output_tokens)
+        session.add_output_tokens(action.output_tokens, reasoning=action.reasoning_tokens)
         self._acts += 1
         if action.content:
             self._spoken.append(action.content.strip())
