@@ -107,7 +107,8 @@ partner:
 # 7. Which submission is judged, and the rest                                                   (every track)
 # ------------------------------------------------------------------------------------------------------------
 final_review: false
-trajectories: []
+trajectories:
+  - "https://huggingface.co/datasets/rmzlb/clinguard-rl-dataset/resolve/main/trajectories.tar.gz"
 builds_on: []
 writeup: "https://huggingface.co/spaces/rmzlb/clinguard-rl"
 artifacts: []
