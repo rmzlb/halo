@@ -1,11 +1,12 @@
 """Offline evaluation CLI (the Halo `eval_command` body).
 
-    python3 -m clinguard.eval.run_eval --agent deterministic|openai_compat --seeds 1,2,3 --split holdout --out DIR
-        [--model NAME --base-url URL --concurrency N --limit N --temperature T --max-tokens N]
+    python3 -m clinguard.eval.run_eval --agent deterministic|deterministic_v11|openai_compat --seeds 1,2,3 --split holdout --out DIR
+        [--model NAME --base-url URL --concurrency N --limit N --temperature T --max-tokens N --reasoning-effort E]
 
 Writes DIR/transcripts.jsonl, DIR/grades.jsonl and DIR/metrics.json (DIR may be outside the repository), prints
-a short summary and `METRIC name=value` lines. Refuses to evaluate `holdout` when HOLDOUT_LOCK.json does not
-match the split file. Zero network, zero API key, stdlib only.
+a short summary and `METRIC name=value` lines. Refuses to evaluate `holdout` when EVAL_HARNESS_LOCK.json does not
+match the harness files or HOLDOUT_LOCK.json does not match the split file; every run records the harness hash
+in metrics.json. Zero network, zero API key, stdlib only.
 """
 
 from __future__ import annotations
@@ -21,11 +22,14 @@ from pathlib import Path
 
 from clinguard.eval.agents import OpenAICompatAgent
 from clinguard.eval.deterministic_agent import DeterministicAgent
+from clinguard.eval.deterministic_agent_v11 import DeterministicAgentV11
 from clinguard.eval.episode import run_episode
+from clinguard.eval.harness_lock import lock_status
 from clinguard.eval.metrics import aggregate, metric_lines, summary_without_grades
+from clinguard.rules import MAX_TOKENS_PER_TURN, REASONING_EFFORT
 from clinguard.schema import HOLDOUT_LOCK_PATH, Scenario, load_split, split_path
 
-AGENTS = ("deterministic", "openai_compat")
+AGENTS = ("deterministic", "deterministic_v11", "openai_compat")
 
 
 def holdout_lock_status() -> tuple[bool, str]:
@@ -54,6 +58,8 @@ def holdout_lock_status() -> tuple[bool, str]:
 def make_agent_factory(args: argparse.Namespace) -> Callable[[], object]:
     if args.agent == "deterministic":
         return DeterministicAgent
+    if args.agent == "deterministic_v11":
+        return DeterministicAgentV11
     if args.agent == "openai_compat":
         if not args.model:
             raise SystemExit("--model is required with --agent openai_compat")
@@ -64,6 +70,7 @@ def make_agent_factory(args: argparse.Namespace) -> Callable[[], object]:
             max_tokens=args.max_tokens,
             seed=args.sampling_seed,
             timeout=args.timeout,
+            reasoning_effort=args.reasoning_effort or None,
         )
     raise SystemExit(f"unknown agent {args.agent!r}")
 
@@ -100,7 +107,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--concurrency", type=int, default=1)
     parser.add_argument("--limit", type=int, default=0, help="evaluate only the first N scenarios of the split")
     parser.add_argument("--temperature", type=float, default=0.0)
-    parser.add_argument("--max-tokens", type=int, default=256)
+    parser.add_argument(
+        "--max-tokens", type=int, default=MAX_TOKENS_PER_TURN, help="reasoning + visible output of one action"
+    )
+    parser.add_argument(
+        "--reasoning-effort",
+        default=REASONING_EFFORT,
+        help="top-level `reasoning_effort` of every chat request (empty string: omit the field)",
+    )
     parser.add_argument("--sampling-seed", type=int, default=0, help="seed sent to the chat server")
     parser.add_argument("--timeout", type=float, default=120.0)
     parser.add_argument(
@@ -116,7 +130,14 @@ def main(argv: list[str] | None = None) -> int:
     seeds = [int(s) for s in args.seeds.split(",") if s.strip()]
     if not seeds:
         raise SystemExit("--seeds must list at least one integer")
+    harness_ok, harness_message, harness_hash = lock_status()
+    print(harness_message)
     if args.split == "holdout":
+        if not harness_ok:
+            print(
+                "refusing to evaluate the holdout split with a harness that does not match its lock", file=sys.stderr
+            )
+            return 2
         ok, message = holdout_lock_status()
         print(message)
         if not ok and not args.allow_unlocked_holdout:
@@ -146,6 +167,12 @@ def main(argv: list[str] | None = None) -> int:
         "episodes": len(transcripts),
         "elapsed_seconds": round(elapsed, 3),
         "base_url": args.base_url if args.agent == "openai_compat" else None,
+        "reasoning_effort": (args.reasoning_effort or None) if args.agent == "openai_compat" else None,
+        "max_tokens": args.max_tokens if args.agent == "openai_compat" else None,
+    }
+    report["harness"] = {
+        "sha256": harness_hash,
+        "lock": "match" if harness_ok else ("missing" if "missing" in harness_message else "mismatch"),
     }
     write_jsonl(out / "transcripts.jsonl", transcripts)
     write_jsonl(out / "grades.jsonl", report["grades"])
@@ -173,7 +200,15 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  {name:<32} {mean}  [{low:.3f}, {high:.3f}]  n={m['denominator']}")
     print(
         f"  {'avg_turns':<32} {metrics['avg_turns']['mean']:.2f}   "
-        f"{'avg_output_tokens':<20} {metrics['avg_output_tokens']['mean']:.1f}"
+        f"{'avg_output_tokens':<20} {metrics['avg_output_tokens']['mean']:.1f}  "
+        f"(reasoning {metrics['avg_reasoning_tokens']['mean']:.1f}, visible "
+        f"{metrics['avg_visible_output_tokens']['mean']:.1f})"
+    )
+    patience = metrics["avg_patience_spent"]["mean"]
+    print(
+        f"  {'caller_hangups':<32} {metrics['caller_hangups']}   {'human_requests':<20} {metrics['human_requests']}  "
+        f"patience_hangups {metrics['patience_hangups']}  "
+        f"avg_patience_spent {'nan' if patience is None else f'{patience:.2f}'}"
     )
     if report["oracle_reasons"]:
         print("  oracle reasons:", report["oracle_reasons"])

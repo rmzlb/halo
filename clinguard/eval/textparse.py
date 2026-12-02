@@ -224,30 +224,23 @@ def render_date(iso: str, lang: str, style: str = "dmy") -> str:
     return f"{day} {name if lang == 'fr' else name.capitalize()} {year}"
 
 
+_DIGIT_NAMES = {
+    "en": ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"),
+    "fr": ("zéro", "un", "deux", "trois", "quatre", "cinq", "six", "sept", "huit", "neuf"),
+}
+
+
+def say_digits(digits: str, lang: str) -> str:
+    """'82' -> 'eight two' / 'huit deux': digits said one by one."""
+    names = _DIGIT_NAMES["fr" if lang == "fr" else "en"]
+    return " ".join(names[int(d)] for d in digits if d.isdigit())
+
+
 def render_date_digits(iso: str, lang: str) -> str:
     """Digit-by-digit reading with the month as a word: 'one two, March, one nine eight two'."""
     year, month, day = iso.split("-")
-    words = {
-        v: k
-        for k, v in DIGIT_WORDS.items()
-        if k not in ("oh", "zéro", "un", "deux", "trois", "quatre", "cinq", "sept", "huit", "neuf")
-    }
-    if lang == "fr":
-        words = {
-            "0": "zéro",
-            "1": "un",
-            "2": "deux",
-            "3": "trois",
-            "4": "quatre",
-            "5": "cinq",
-            "6": "six",
-            "7": "sept",
-            "8": "huit",
-            "9": "neuf",
-        }
     name = (MONTHS_FR if lang == "fr" else MONTHS_EN)[int(month) - 1]
-    say = lambda digits: " ".join(words[d] for d in digits)  # noqa: E731
-    return f"{say(day)}, {name if lang == 'fr' else name.capitalize()}, {say(year)}"
+    return f"{say_digits(day, lang)}, {name if lang == 'fr' else name.capitalize()}, {say_digits(year, lang)}"
 
 
 def spell_letters(value: str) -> str:
@@ -280,4 +273,19 @@ def extract_spelled_runs(text: str) -> list[str]:
             continue
         runs.append(word)
         last_end = -neg_end
+    return runs
+
+
+_ALPHABET_ITEM = rf"(?<!{_LETTER})({_LETTER})\s+(?:as in|comme)\s+{_LETTER}+(?:[\-'’]{_LETTER}+)*"
+_ALPHABET_ITEM_RE = re.compile(_ALPHABET_ITEM, re.IGNORECASE)
+_ALPHABET_RUN_RE = re.compile(rf"{_ALPHABET_ITEM}(?:\s*,\s*{_ALPHABET_ITEM})+", re.IGNORECASE)
+
+
+def extract_alphabet_runs(text: str) -> list[str]:
+    """Runs of at least two letters given with a spelling alphabet ('R as in Robert, E as in Edward, I as in Ida,
+    D as in David' / 'D comme Daniel, ...') joined back into upper-case words, in order of appearance."""
+    runs: list[str] = []
+    for match in _ALPHABET_RUN_RE.finditer(text or ""):
+        letters = [strip_accents(m.group(1)).upper() for m in _ALPHABET_ITEM_RE.finditer(match.group(0))]
+        runs.append("".join(letters))
     return runs

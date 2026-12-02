@@ -171,6 +171,7 @@ class AgentAction:
     content: str = ""  # spoken to the caller (always, even alongside tool calls)
     tool_calls: list[ToolCall] = field(default_factory=list)
     output_tokens: int = 0  # real count when the backend reports it, else approx_tokens of the raw output
+    reasoning_tokens: int = 0  # the part of output_tokens spent in the reasoning channel (0 when none)
 
 
 def assistant_message(action: AgentAction) -> dict[str, Any]:

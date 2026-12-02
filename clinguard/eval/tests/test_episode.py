@@ -99,3 +99,20 @@ class EpisodeLoop(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReasoningTokens(unittest.TestCase):
+    def test_reasoning_tokens_are_charged_and_split_in_the_transcript(self):
+        agent = Scripted(
+            [
+                AgentAction(content="One moment.", output_tokens=40, reasoning_tokens=30),
+                AgentAction(
+                    content="Goodbye.", tool_calls=[ToolCall("end_call", {})], output_tokens=10, reasoning_tokens=0
+                ),
+            ]
+        )
+        transcript = run_episode(agent, make_scenario(), 1)
+        self.assertEqual(transcript["output_tokens"], 50)
+        self.assertEqual(transcript["reasoning_tokens"], 30)
+        self.assertEqual(transcript["visible_output_tokens"], 20)
+        self.assertEqual(set(transcript["patience"]), {"budget", "spent", "human_requested", "hangup"})

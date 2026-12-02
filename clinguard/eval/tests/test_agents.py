@@ -10,6 +10,7 @@ import urllib.request
 from unittest import mock
 
 from clinguard.eval.agents import OpenAICompatAgent, parse_chat_completion
+from clinguard.rules import MAX_TOKENS_PER_TURN, REASONING_EFFORT
 
 RECORDED = {
     "id": "chatcmpl-1",
@@ -149,3 +150,71 @@ class Requests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+REASONING_RECORDED = {
+    "choices": [
+        {
+            "finish_reason": "stop",
+            "message": {
+                "role": "assistant",
+                "content": "Could you spell the last name?",
+                "reasoning_content": "The date was read back; the name may be a homophone, ask to spell.",
+            },
+        }
+    ],
+    "usage": {
+        "prompt_tokens": 900,
+        "completion_tokens": 61,
+        "completion_tokens_details": {"reasoning_tokens": 47},
+    },
+}
+
+
+class Reasoning(unittest.TestCase):
+    def test_backend_reported_reasoning_tokens(self):
+        action = parse_chat_completion(REASONING_RECORDED)
+        self.assertEqual((action.output_tokens, action.reasoning_tokens), (61, 47))
+        self.assertEqual(action.content, "Could you spell the last name?")
+
+    def test_reasoning_text_without_details_is_approximated_from_either_key(self):
+        for key in ("reasoning", "reasoning_content"):
+            payload = {
+                "choices": [{"message": {"role": "assistant", "content": "Hello.", key: "one two three four five"}}],
+                "usage": {"completion_tokens": 20},
+            }
+            action = parse_chat_completion(payload)
+            self.assertEqual((action.output_tokens, action.reasoning_tokens), (20, 5), key)
+        no_usage = {"choices": [{"message": {"role": "assistant", "content": "Hello.", "reasoning": "a b c"}}]}
+        action = parse_chat_completion(no_usage)
+        self.assertEqual(action.reasoning_tokens, 3)
+        self.assertEqual(action.output_tokens, 3 + 2, "approximate total includes the reasoning text")
+        capped = {
+            "choices": [{"message": {"content": "Hi.", "reasoning": "a b c d e f"}}],
+            "usage": {"completion_tokens": 4},
+        }
+        action = parse_chat_completion(capped)
+        self.assertLessEqual(action.reasoning_tokens, action.output_tokens)
+
+    def test_no_reasoning_means_zero(self):
+        self.assertEqual(parse_chat_completion(RECORDED).reasoning_tokens, 0)
+
+    def test_request_carries_reasoning_effort_and_max_tokens_defaults(self):
+        captured = []
+
+        def fake_urlopen(request, timeout=None):
+            captured.append(request)
+            return FakeResponse(json.dumps(REASONING_RECORDED).encode("utf-8"))
+
+        agent = OpenAICompatAgent(model="m")
+        with mock.patch.object(urllib.request, "urlopen", fake_urlopen):
+            agent.act([{"role": "user", "content": "u"}])
+        body = json.loads(captured[0].data.decode("utf-8"))
+        self.assertEqual(body["reasoning_effort"], REASONING_EFFORT)
+        self.assertEqual(body["max_tokens"], MAX_TOKENS_PER_TURN)
+        self.assertNotIn("chat_template_kwargs", body)
+        agent = OpenAICompatAgent(model="m", reasoning_effort="high", max_tokens=512)
+        with mock.patch.object(urllib.request, "urlopen", fake_urlopen):
+            agent.act([{"role": "user", "content": "u"}])
+        body = json.loads(captured[1].data.decode("utf-8"))
+        self.assertEqual((body["reasoning_effort"], body["max_tokens"]), ("high", 512))

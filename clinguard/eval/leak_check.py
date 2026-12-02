@@ -3,11 +3,14 @@
 A content n-gram (2 or 3 words, at least two of them not stopwords) taken from the caller lines of a
 HOLDOUT_RESERVED_FAMILIES scenario, absent from every train/val caller line and from the system prompts, must not
 appear in the baseline's source once regex syntax is flattened to spaces. A hit means the baseline was tuned on the
-holdout. CLI: python3 -m clinguard.eval.leak_check (exit 1 on any hit).
+holdout. The baselines may also import only the stdlib and the public game modules (ALLOWED_INTERNAL_MODULES): the
+generator (`clinguard.data`) holds every split's name pools and homophone groups, holdout-only ones included, and the
+simulator and grader hold the noise model. CLI: python3 -m clinguard.eval.leak_check (exit 1 on any hit).
 """
 
 from __future__ import annotations
 
+import ast
 import re
 import sys
 from collections.abc import Iterable
@@ -19,6 +22,15 @@ from clinguard.schema import HOLDOUT_RESERVED_FAMILIES, PACKAGE_DIR, Scenario, l
 AGENT_SOURCES = (
     *sorted((PACKAGE_DIR / "eval").glob("deterministic_agent*.py")),
     PACKAGE_DIR / "eval" / "textparse.py",
+)
+
+ALLOWED_INTERNAL_MODULES = frozenset(
+    {
+        "clinguard.schema",
+        "clinguard.rules",
+        "clinguard.eval.textparse",
+        "clinguard.eval.deterministic_agent",
+    }
 )
 
 STOPWORDS = frozenset(
@@ -77,6 +89,36 @@ def flattened_source(path: Path) -> str:
     return " " + " ".join(words(text)) + " "
 
 
+def _imported_modules(tree: ast.AST) -> Iterable[str]:
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            yield from (alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            if node.level:  # relative import inside clinguard.eval
+                package = ["clinguard", "eval"][: max(0, 2 - node.level + 1)]
+                base = ".".join([*package, node.module] if node.module else package)
+            else:
+                base = node.module or ""
+            yield base
+            yield from (f"{base}.{alias.name}" for alias in node.names)
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value.startswith("clinguard"):
+            yield node.value  # importlib.import_module("clinguard....") and friends
+
+
+def forbidden_imports(sources: Iterable[Path] = AGENT_SOURCES) -> list[str]:
+    """Internal modules a baseline source reaches outside ALLOWED_INTERNAL_MODULES (stdlib is always allowed)."""
+    hits = []
+    for path in sources:
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for module in sorted(set(_imported_modules(tree))):
+            if module.split(".")[0] != "clinguard" or module in ("clinguard", "clinguard.eval"):
+                continue  # stdlib, or a bare package namespace (its empty __init__); what it names is checked
+            if any(module == allowed or module.startswith(allowed + ".") for allowed in ALLOWED_INTERNAL_MODULES):
+                continue
+            hits.append(f"{path.name}: imports {module}")
+    return hits
+
+
 def find_leaks(sources: Iterable[Path] = AGENT_SOURCES) -> list[str]:
     reserved = holdout_only_ngrams()
     hits = []
@@ -90,6 +132,12 @@ def find_leaks(sources: Iterable[Path] = AGENT_SOURCES) -> list[str]:
 
 
 def main() -> int:
+    imports = forbidden_imports()
+    if imports:
+        print(f"BASELINE IMPORT GATE: {len(imports)} import(s) outside the public game modules", file=sys.stderr)
+        for hit in imports:
+            print("  " + hit, file=sys.stderr)
+        return 1
     hits = find_leaks()
     if hits:
         print(f"HOLDOUT LEAK: {len(hits)} holdout-only n-gram(s) in the baseline source", file=sys.stderr)

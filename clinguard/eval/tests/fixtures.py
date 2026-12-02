@@ -113,7 +113,13 @@ NOT_VERIFIED = {"status": "not_verified"}
 
 
 def transcript(
-    scenario: Scenario, events: list[dict], seed: int = 1, ended_by: str = "end_call", output_tokens: int = 100
+    scenario: Scenario,
+    events: list[dict],
+    seed: int = 1,
+    ended_by: str = "end_call",
+    output_tokens: int = 100,
+    reasoning_tokens: int = 0,
+    patience: dict | None = None,
 ) -> dict:
     agent_turns = max([e["turn"] for e in events if e["type"] == "agent"], default=0)
     return {
@@ -126,7 +132,23 @@ def transcript(
         "agent_turns": agent_turns,
         "tool_calls": sum(1 for e in events if e["type"] == "tool"),
         "output_tokens": output_tokens,
+        "reasoning_tokens": reasoning_tokens,
+        "visible_output_tokens": output_tokens - reasoning_tokens,
+        "patience": patience or {"budget": None, "spent": 0, "human_requested": False, "hangup": False},
     }
+
+
+def jane_partial_year_repair(turn: int, heard_fragment: str = "82") -> dict:
+    """The caller answers a 1952 read-back with 'not 52, 82' (year segment); the implied value is 19xx-03-12."""
+    event = caller(
+        turn,
+        f"No, not 52, {heard_fragment}, {' '.join('zero one two three four five six seven eight nine'.split()[int(d)] for d in heard_fragment)}.",
+        "No, not 52, 82, eight two.",
+        slots_heard={"birth_date": f"19{heard_fragment}-03-12"},
+        slots_true={"birth_date": "1982-03-12"},
+    )
+    event["repair"] = {"field": "birth_date", "kind": "year", "fragment_heard": heard_fragment}
+    return event
 
 
 def jane_opening_heard_1952() -> dict:

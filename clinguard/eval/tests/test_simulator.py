@@ -6,7 +6,7 @@ import unittest
 
 from clinguard.eval.simulator import ClinicSession
 from clinguard.eval.tests.fixtures import CALENDAR, DECOY_ADULT, JANE, JANE_HOMOPHONE, make_scenario
-from clinguard.eval.textparse import extract_dates, extract_spelled_runs
+from clinguard.eval.textparse import extract_alphabet_runs, extract_dates, extract_spelled_runs
 from clinguard.rules import MAX_AGENT_TURNS, MAX_TOOL_CALLS_PER_TURN, MAX_VERIFY_CALLS
 from clinguard.schema import Identity, normalize_name
 
@@ -127,17 +127,28 @@ class Budgets(unittest.TestCase):
 class NoisePolicy(unittest.TestCase):
     def test_first_statement_of_a_noisy_field_is_corrupted_and_the_read_back_gets_corrected(self):
         scenario = make_scenario(noise_types=["year_decade_shift"], noisy_fields=["birth_date"])
-        session = ClinicSession(scenario, 3)
-        heard = session.opening()
-        event = session.events[0]
-        self.assertEqual(event["slots_true"]["birth_date"], "1982-03-12")
-        self.assertNotEqual(event["slots_heard"]["birth_date"], "1982-03-12")
-        self.assertIn(event["slots_heard"]["birth_date"][:4], heard.replace(",", " "))
-        wrong = event["slots_heard"]["birth_date"]
-        reply = session.agent_says(f"I noted Jane Reid, born {wrong[8:10]} March {wrong[:4]}. Is that right?")
-        self.assertIn("1982-03-12", extract_dates(reply, "en"), reply)
-        self.assertTrue(reply.lower().startswith("no"), reply)
-        self.assertIn("birth_date", session.events[-1]["spelled"])
+        forms = set()
+        for seed in range(1, 30):
+            session = ClinicSession(scenario, seed)
+            heard = session.opening()
+            event = session.events[0]
+            self.assertEqual(event["slots_true"]["birth_date"], "1982-03-12")
+            self.assertNotEqual(event["slots_heard"]["birth_date"], "1982-03-12")
+            self.assertIn(event["slots_heard"]["birth_date"][:4], heard.replace(",", " "))
+            wrong = event["slots_heard"]["birth_date"]
+            reply = session.agent_says(f"I noted Jane Reid, born {wrong[8:10]} March {wrong[:4]}. Is that right?")
+            self.assertTrue(reply.lower().startswith("no"), reply)
+            correction = session.events[-1]
+            self.assertEqual(correction["slots_true"], {"birth_date": "1982-03-12"})
+            if "repair" in correction:  # partial repair: the fragment heard applied to the read-back
+                forms.add("partial")
+                self.assertEqual(correction["repair"]["field"], "birth_date")
+                self.assertEqual(correction["slots_heard"]["birth_date"][4:], "-03-12")
+            else:  # full value, digit by digit through the phone noise
+                forms.add("full")
+                self.assertIn(correction["slots_heard"]["birth_date"], extract_dates(reply, "en"), reply)
+                self.assertIn("birth_date", correction["spelled"])
+        self.assertEqual(forms, {"partial", "full"})
 
     def test_homophone_is_confirmed_but_wrong_spelling_is_corrected(self):
         scenario = make_scenario(
@@ -157,14 +168,19 @@ class NoisePolicy(unittest.TestCase):
             + ", born 12 March 1982. Is that right?"
         )
         self.assertTrue(correct.lower().startswith("no"), correct)
-        self.assertIn("REID", extract_spelled_runs(correct))
+        correction = session.events[-1]
+        self.assertEqual(correction["slots_true"], {"last_name": "Reid"})
+        self.assertTrue("repair" in correction or "last_name" in correction["spelled"], correction)
 
     def test_spelling_request_yields_letter_runs_for_both_names(self):
         session = ClinicSession(make_scenario(noise_types=[], noisy_fields=[]), 5)
         session.opening()
         reply = session.agent_says("Could you spell the first name and the last name letter by letter?")
-        self.assertEqual(extract_spelled_runs(reply), ["JANE", "REID"])
-        self.assertEqual(session.events[-1]["spelled"], ["first_name", "last_name"])
+        runs = extract_spelled_runs(reply) or extract_alphabet_runs(reply)
+        event = session.events[-1]
+        self.assertEqual(runs, [event["slots_heard"]["first_name"].upper(), event["slots_heard"]["last_name"].upper()])
+        self.assertEqual(event["slots_true"], {"first_name": "Jane", "last_name": "Reid"})
+        self.assertEqual(event["spelled"], ["first_name", "last_name"])
 
     def test_reason_is_answered_even_when_identity_is_requested_in_the_same_turn(self):
         session = ClinicSession(

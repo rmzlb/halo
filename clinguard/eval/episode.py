@@ -34,7 +34,7 @@ def run_episode(agent: Agent, scenario: Scenario, seed: int) -> dict:
         spoken: list[str] = []
         for _ in range(MAX_ACTS_PER_TURN):
             action = agent.act(messages)
-            session.add_output_tokens(action.output_tokens)
+            session.add_output_tokens(action.output_tokens, reasoning=action.reasoning_tokens)
             messages.append(assistant_message(action))
             if action.content:
                 spoken.append(action.content.strip())
