@@ -218,3 +218,99 @@ class Reasoning(unittest.TestCase):
             agent.act([{"role": "user", "content": "u"}])
         body = json.loads(captured[1].data.decode("utf-8"))
         self.assertEqual((body["reasoning_effort"], body["max_tokens"]), ("high", 512))
+
+
+class ProviderAndAuth(unittest.TestCase):
+    def test_default_keyless_ignores_openrouter_env_and_omits_provider(self):
+        captured = []
+
+        def fake_urlopen(request, timeout=None):
+            captured.append(request)
+            return FakeResponse(json.dumps(RECORDED).encode("utf-8"))
+
+        agent = OpenAICompatAgent(base_url="https://openrouter.ai/api/v1", model="m")
+        unused_token = "must-not-be-read"
+        with (
+            mock.patch.dict("os.environ", {"OPENROUTER_API_KEY": unused_token}),
+            mock.patch.object(urllib.request, "urlopen", fake_urlopen),
+        ):
+            agent.act([{"role": "user", "content": "u"}])
+        headers = {k.lower(): v for k, v in captured[0].header_items()}
+        body = json.loads(captured[0].data.decode("utf-8"))
+        self.assertNotIn("authorization", headers)
+        self.assertNotIn("provider", body)
+        self.assertNotIn(unused_token, json.dumps(headers) + json.dumps(body))
+
+    def test_explicit_api_key_env_and_pinned_provider_for_openrouter(self):
+        captured = []
+
+        def fake_urlopen(request, timeout=None):
+            captured.append(request)
+            return FakeResponse(json.dumps(RECORDED).encode("utf-8"))
+
+        agent = OpenAICompatAgent(
+            base_url="https://openrouter.ai/api/v1",
+            model="thinkingmachines/inkling-2-mini",
+            api_key_env="OPENROUTER_API_KEY",
+            provider="primeintellect/fp4",
+        )
+        fake_token = "unit-test-tok"
+        with (
+            mock.patch.dict("os.environ", {"OPENROUTER_API_KEY": fake_token}),
+            mock.patch.object(urllib.request, "urlopen", fake_urlopen),
+        ):
+            agent.act([{"role": "user", "content": "u"}])
+        headers = {k.lower(): v for k, v in captured[0].header_items()}
+        body = json.loads(captured[0].data.decode("utf-8"))
+        self.assertEqual(headers["authorization"], "Bearer " + fake_token)
+        self.assertEqual(headers.get("x-title"), "ClinGuard-RL")
+        self.assertEqual(
+            body["provider"],
+            {"order": ["primeintellect/fp4"], "allow_fallbacks": False, "require_parameters": True},
+        )
+        # The secret value must never be retained on the agent instance or serialized into the body.
+        self.assertNotIn(fake_token, repr(vars(agent)))
+        self.assertNotIn(fake_token, json.dumps(body))
+
+    def test_missing_or_empty_api_key_env_fails_before_http(self):
+        calls = []
+
+        def must_not_call(request, timeout=None):
+            calls.append(request)
+            return FakeResponse(json.dumps(RECORDED).encode("utf-8"))
+
+        agent = OpenAICompatAgent(
+            base_url="https://openrouter.ai/api/v1",
+            model="m",
+            api_key_env="TEST_MISSING_OPENROUTER_KEY",
+        )
+        with (
+            mock.patch.dict("os.environ", {"TEST_MISSING_OPENROUTER_KEY": "   "}, clear=False),
+            mock.patch.object(urllib.request, "urlopen", must_not_call),
+        ):
+            with self.assertRaises(RuntimeError) as ctx:
+                agent.act([{"role": "user", "content": "u"}])
+        self.assertIn("TEST_MISSING_OPENROUTER_KEY", str(ctx.exception))
+        self.assertEqual(calls, [])
+
+    def test_rate_limit_429_retries_and_honors_retry_after(self):
+        attempts = []
+        sleeps = []
+
+        def flaky(request, timeout=None):
+            attempts.append(1)
+            if len(attempts) == 1:
+                raise urllib.error.HTTPError(
+                    request.full_url, 429, "rate limited", {"Retry-After": "3"}, io.BytesIO(b"slow down")
+                )
+            return FakeResponse(json.dumps(RECORDED).encode("utf-8"))
+
+        agent = OpenAICompatAgent(model="m", retries=2)
+        with (
+            mock.patch.object(urllib.request, "urlopen", flaky),
+            mock.patch("time.sleep", sleeps.append),
+        ):
+            action = agent.act([{"role": "user", "content": "u"}])
+        self.assertEqual(len(attempts), 2)
+        self.assertEqual(sleeps, [3.0])
+        self.assertEqual(action.tool_calls[0].name, "verify_patient")

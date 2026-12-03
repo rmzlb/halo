@@ -1,12 +1,13 @@
 """Offline evaluation CLI (the Halo `eval_command` body).
 
     python3 -m clinguard.eval.run_eval --agent deterministic|deterministic_v11|openai_compat --seeds 1,2,3 --split holdout --out DIR
-        [--model NAME --base-url URL --concurrency N --limit N --temperature T --max-tokens N --reasoning-effort E]
+        [--model NAME --base-url URL --api-key-env ENV --provider SLUG --retries N --concurrency N --limit N
+         --temperature T --max-tokens N --reasoning-effort E]
 
 Writes DIR/transcripts.jsonl, DIR/grades.jsonl and DIR/metrics.json (DIR may be outside the repository), prints
 a short summary and `METRIC name=value` lines. Refuses to evaluate `holdout` when EVAL_HARNESS_LOCK.json does not
 match the harness files or HOLDOUT_LOCK.json does not match the split file; every run records the harness hash
-in metrics.json. Zero network, zero API key, stdlib only.
+in metrics.json. Keyless by default (only reads an API key when `--api-key-env` is explicitly passed); stdlib only.
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import sys
 import time
 from collections.abc import Callable
@@ -63,6 +65,10 @@ def make_agent_factory(args: argparse.Namespace) -> Callable[[], object]:
     if args.agent == "openai_compat":
         if not args.model:
             raise SystemExit("--model is required with --agent openai_compat")
+        api_key_env = (args.api_key_env or "").strip() or None
+        if api_key_env and not os.environ.get(api_key_env, "").strip():
+            raise SystemExit(f"environment variable {api_key_env!r} is not set or empty")
+        provider = (args.provider or "").strip() or None
         return lambda: OpenAICompatAgent(
             base_url=args.base_url,
             model=args.model,
@@ -70,7 +76,10 @@ def make_agent_factory(args: argparse.Namespace) -> Callable[[], object]:
             max_tokens=args.max_tokens,
             seed=args.sampling_seed,
             timeout=args.timeout,
+            retries=args.retries,
             reasoning_effort=args.reasoning_effort or None,
+            api_key_env=api_key_env,
+            provider=provider,
         )
     raise SystemExit(f"unknown agent {args.agent!r}")
 
@@ -117,6 +126,17 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--sampling-seed", type=int, default=0, help="seed sent to the chat server")
     parser.add_argument("--timeout", type=float, default=120.0)
+    parser.add_argument("--retries", type=int, default=3, help="HTTP retry count on transient errors and 429")
+    parser.add_argument(
+        "--api-key-env",
+        default="",
+        help="env var holding a Bearer token (default empty: keyless, reads no env var)",
+    )
+    parser.add_argument(
+        "--provider",
+        default="",
+        help="exact OpenRouter provider endpoint slug pinned with allow_fallbacks=false (e.g. primeintellect/fp4)",
+    )
     parser.add_argument(
         "--allow-unlocked-holdout",
         action="store_true",
@@ -170,6 +190,10 @@ def main(argv: list[str] | None = None) -> int:
         "reasoning_effort": (args.reasoning_effort or None) if args.agent == "openai_compat" else None,
         "max_tokens": args.max_tokens if args.agent == "openai_compat" else None,
     }
+    if args.agent == "openai_compat" and args.provider:
+        report["run"]["provider"] = args.provider
+    if args.agent == "openai_compat" and args.api_key_env:
+        report["run"]["api_key_env"] = args.api_key_env
     report["harness"] = {
         "sha256": harness_hash,
         "lock": "match" if harness_ok else ("missing" if "missing" in harness_message else "mismatch"),
