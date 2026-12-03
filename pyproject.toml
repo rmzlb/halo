@@ -198,6 +198,7 @@ ignore = [
 "clinguard/eval/leak_check.py" = ["T20"]
 "clinguard/specs/model_check.py" = ["T20"]
 "clinguard/specs/conformance.py" = ["T20"]
+"clinguard/guard/eval_guard.py" = ["T20"]
 "clinguard/env/export_grpo.py" = ["T20"]
 "clinguard/env/export_sft.py" = ["T20"]
 # Build-time pin resolver: the printed version IS its interface (a Dockerfile reads it off stdout).
