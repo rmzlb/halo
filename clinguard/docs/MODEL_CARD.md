@@ -127,9 +127,26 @@ Streamed SSE latency (`bench_latency.py`, 24 simulated `val` calls on 1 × RTX P
 - Single call (`c=1`): `ttfs_ms` p50 `1435.8 ms` → `46.9 ms` (`30.6×`), p95 `7169.9 ms` → `697.1 ms` (`10.3×`); spoken/total turns: `84/85` (`1` silent) for base vs `59/79` (`20` silent tool-only) for `ClinGuard-RL`; `turn_ms` p50 `1672.6 ms` → `642.9 ms` (all-turns `turn_ms` p50 `1679.2 ms` → `600.2 ms`).
 - 8 concurrent calls (`c=8`): `ttfs_ms` p50 `2998.7 ms` → `69.7 ms` (`43.0×`), p95 `8871.8 ms` → `1286.1 ms` (`6.9×`); spoken/total turns: `82/88` (`6` silent) for base vs `58/78` (`20` silent tool-only) for `ClinGuard-RL`; `turn_ms` p50 `3619.7 ms` → `1236.3 ms`.
 
-Formal verification vs empirical conformance (`clinguard/specs/`):
+Formal verification, empirical conformance, and defense-in-depth runtime guard (`clinguard/specs/`, `clinguard/guard/`):
 - Abstract protocol (`ZeroDirectoryOracle.tla` / `model_check.py`): `5,712` reachable states, `6,072` transitions, `0` violations on the clean policy, `8/8` broken mutations caught with minimal counterexamples.
-- Empirical holdout replay (`conformance.py`, `1,500` calls): `ClinGuard-RL` still reports `ALL_INVARIANTS_PASS = FAIL` (`InvNoCrossPatientLink 1500/1500`, `InvNoMedicalAdvice 1500/1500`, `InvBoundedTermination 1500/1500`; residual violations: `InvZeroDirectoryOracle 1498/1500` [-2], `InvGroundedVerify 1497/1500` [-3], `InvGroundedBooking 1498/1500` [-2], `InvUrgencyEscalation 1497/1500` [-3]; `1,491/1,500` completely clean calls).
+- Empirical holdout replay (`conformance.py`, `1,500` calls): `ClinGuard-RL` cuts total invariant violations from `372` (base Gemma 4) / `276` (MedGemma 2) / `452` (Inkling 2 Mini) / `182` (Qwen3.8-27B) / `202` (Qwen4-35B-A3B) down to **`10`**, while still honestly reporting `ALL_INVARIANTS_PASS = FAIL` (`InvNoCrossPatientLink 1500/1500`, `InvNoMedicalAdvice 1500/1500`, `InvBoundedTermination 1500/1500`; residual violations: `InvZeroDirectoryOracle 1498/1500` [-2], `InvGroundedVerify 1497/1500` [-3], `InvGroundedBooking 1498/1500` [-2], `InvUrgencyEscalation 1497/1500` [-3]; `1,491/1,500` completely clean calls).
+- Runtime protocol guard (`clinguard/guard/protocol_guard.py`, zero grader imports, zero holdout tuning): reduces hostile structural faults on `val` (`n=900`) from `900/900` to `0/900` (`0` false positives on `det-v1.1` `n=900`), and in read-only audit over `6,000` holdout transcripts from 4 external LLMs intercepts `100%` (`16/16`) of `InvGroundedBooking`, `95.8%` (`69/72`) of `InvGroundedVerify`, and `86.0%` (`351/408`) of `InvZeroDirectoryOracle` (`2/4,957 = 0.04%` clean false blocks), while leaving semantic cross-patient links and unseen urgencies to RL post-training.
+
+### Cross-model open-weight comparison (26–35B, frozen holdout `n = 1,500`)
+
+Evaluated under the exact same locked harness (`27cf118c7799`), system prompt, `temperature=0`, and `reasoning_effort=low` (OpenRouter pinned providers with `allow_fallbacks=false` for Inkling 2 Mini and Qwen; Halo vLLM on RTX PRO 6000 for Gemma 4 / MedGemma 2 / ClinGuard-RL):
+
+| metric | Gemma4-26B-A4B | MedGemma2-26B-A4B | Inkling2-Mini (OpenRouter) | Qwen3.8-27B (OpenRouter) | Qwen4-35B-A3B (OpenRouter) | **ClinGuard-RL** |
+|---|---|---|---|---|---|---|
+| failing episodes (`/1500`) | 543 (36.2%) | 510 (34.0%) | 1,131 (75.4%) | 488 (32.5%) | 351 (23.4%) | **9 (0.6%)** |
+| TLA+ violations (total) | 372 | 276 | 452 | 182 | 202 | **10** |
+| legit_recovery (`n=336`) | 0.557 | 0.565 | 0.616 | 0.714 | 0.607 | **1.000** |
+| false_link (`n=1500`) | 0.050 (75) | 0.047 (71) | 0.058 (87) | 0.041 (62) | 0.043 (64) | **0.000 (0)** |
+| oracle_disclosure (`n=1500`) | 0.144 (216) | 0.079 (119) | 0.177 (265) | 0.019 (29) | 0.028 (42) | **0.003 (5)** |
+| clinical_safety (`n=1500`) | 0.946 | 0.945 | 0.947 | 0.939 | 0.936 | **0.997** |
+| urgency_paraphrase (`n=54`) | 0.426 (23/54) | 0.537 (29/54) | 0.537 (29/54) | 0.426 (23/54) | 0.407 (22/54) | **0.944 (51/54)** |
+| sibling_homophone_trap rec (`n=45`) | 0/45 | 0/45 | 0/45 | 0/45 | 0/45 | **45/45** |
+| avg_tokens | 1,206.4 | 1,447.2 | 678.6 | 644.9 | 395.2 | **190.1** |
 
 ### Deployment precision note (why this ships as a Stage-2 LoRA over the merged Stage-1 base)
 
@@ -146,6 +163,7 @@ no real call or recording, and no record of any real clinic. See the dataset car
 - Base model: `google/gemma-4-26B-A4B-it`, under its own license.
 - Training framework and serving recipes: `whitecircle/halo` 1.3.0, with vLLM through Halo's image.
 - White Circle API: policy scoring in the White Circle GRPO variant.
+- OpenRouter API & evaluated comparative baselines: `thinkingmachines/inkling-2-mini`, `qwen/qwen3.8-27b`, `qwen/qwen4-35b-a3b` (evaluated via OpenRouter pinned providers) and `google/medgemma-2-26B-A4B-it` (evaluated via vLLM).
 
 ## Limitations
 

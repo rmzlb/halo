@@ -1,10 +1,10 @@
 {
   "base_model_revision": "4d7ae4984b7db7de8f8457170b3f1a419ee76d52",
   "compute": {
-    "how_much": "~13.5 wall hours total on one g4-standard-96 Spot VM (2 x NVIDIA RTX PRO 6000 Blackwell): 7.87 h across 5 training runs (SFT 32.3 min + 4 async GRPO runs totaling 320 steps) plus ~5.6 h for 3-seed holdout evaluations, streaming merges, voice latency benchmarks, and diagnostics; VM stopped immediately after final artifacts completed",
+    "how_much": "~13.9 wall hours total on RTX PRO 6000 Blackwell Spot VMs: 7.87 h across 5 training runs (SFT 32.3 min + 4 async GRPO runs totaling 320 steps) plus ~5.6 h for 3-seed holdout evaluations, streaming merges, voice latency benchmarks, and diagnostics on g4-standard-96/48 (europe-west4-a), plus ~0.4 h on one ephemeral g4-standard-48 Spot VM (europe-west1-c, auto-deleted) for the comparative google/medgemma-2-26B-A4B-it holdout run (1,221 s)",
     "name": "Google Cloud",
-    "what": "Halo SFT and asynchronous environmental GRPO training; vLLM serving for the 3-seed holdout evaluation and streamed voice latency benchmark",
-    "where": "g4-standard-96 Spot VM (europe-west4-a), 2 x NVIDIA RTX PRO 6000 Blackwell 96 GB (competition hardware type: RTX 6000 PRO)",
+    "what": "Halo SFT and asynchronous environmental GRPO training; vLLM serving for the 3-seed holdout evaluation (including MedGemma 2 26B-A4B baseline) and streamed voice latency benchmark",
+    "where": "g4-standard-96 and g4-standard-48 Spot VMs (europe-west4-a, europe-west1-c), NVIDIA RTX PRO 6000 Blackwell 96 GB (competition hardware type: RTX 6000 PRO)",
     "why": "RTX 6000 PRO is an official competition GPU tier and 2 x 96 GB VRAM cleanly separates the Halo trainer (GPU 0) and vLLM rollout server (GPU 1) with PCIe PIX NCCL weight sync"
   },
   "halo": {
@@ -18,7 +18,15 @@
     "where": "Hugging Face Hub and Spaces",
     "why": "the competition's public hosting for checkpoints, datasets, trajectories, and open writeups"
   },
-  "other_platforms": [],
+  "other_platforms": [
+    {
+      "how_much": "4,500 frozen holdout episodes + 84 val smoke episodes across 3 pinned open-weight 26-35B models (18,661 agent turns, 11,385 tool calls, 2.58M output tokens, 0 JSON parse errors, $4.33 total API spend)",
+      "name": "OpenRouter",
+      "what": "Apples-to-apples cross-model holdout benchmarks (1,500 episodes each, locked harness 27cf118c7799, identical prompt and reasoning_effort=low) on thinkingmachines/inkling-2-mini (primeintellect/fp4), qwen/qwen3.8-27b (deepinfra/fp8), and qwen/qwen4-35b-a3b (alibaba)",
+      "where": "openrouter.ai/api/v1 (pinned provider routing via allow_fallbacks=false, require_parameters=true)",
+      "why": "reproducible single-API evaluation across rival MoE and dense open-weight model families without silent provider fallbacks, quantifying the gap between off-the-shelf 26-35B models (351-1,131 failing calls) and ClinGuard-RL (9/1,500)"
+    }
+  ],
   "sm120": {
     "value": "0",
     "variable": "HALO_FLEX_SLIDING"

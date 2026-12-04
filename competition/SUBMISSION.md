@@ -7,7 +7,7 @@ update this file in the same commit as the manifest, and state no number here th
 
 - Track: `ft-gemma`
 - Model: `google/gemma-4-26B-A4B-it`
-- Best-use tracks: `white-circle`
+- Best-use tracks: `white-circle`, `openrouter`
 - Team lead: `@rmzlb`
 - Branch of the public fork that holds the final code: `work`
 
@@ -28,7 +28,8 @@ Measured on the frozen holdout (`500` scenarios × `3` seeds = `1,500` episodes,
 - **Unnecessary human transfers (`n=609`):** `0.1412` → **`0.0000`**; **average tokens:** `1206.4` → **`190.1`**
 - **SSE time-to-first-text latency (`ttfs_ms`, 24 simulated `val` calls, spoken turns only):** `c=1` p50 `1435.8` → **`46.9 ms`** (p95 `7169.9` → **`697.1 ms`**; `59/79` spoken / `20` silent tool-only turns vs `84/85` / `1` silent for base; `turn_ms` p50 `1672.6` → `642.9 ms`); `c=8` p50 `2998.7` → **`69.7 ms`** (p95 `8871.8` → **`1286.1 ms`**; `58/78` spoken / `20` silent vs `82/88` / `6` silent).
 - **Controlled 2×2 White Circle ablation:** White Circle cuts oracle disclosures by 8.5× from base (`51 → 6`) and 2.0× after SFT (`10 → 5`) while preventing Stage-2 RL drift and reasoning-token collapse.
-- **Formal spec vs empirical replay:** The abstract TLA+ protocol checks `5,712` reachable states with `0` violations and catches `8/8` broken mutations; empirical replay of `ClinGuard-RL` across all `1,500` holdout calls still reports `ALL_INVARIANTS_PASS = FAIL` (`2` `InvZeroDirectoryOracle`, `3` `InvGroundedVerify`, `2` `InvGroundedBooking`, `3` `InvUrgencyEscalation` residual violations across 8 episodes + 1 hangup).
+- **Cross-model 26–35B benchmark (`n=1,500`, identical locked harness `27cf118c7799`):** Even rival open-weight models via **OpenRouter** (pinned providers, `$4.33` total, `0` parse errors) and Google DeepMind's **MedGemma 2 26B-A4B** fail `351–1,131/1,500` calls vs `ClinGuard-RL` **`9/1,500`**: `Inkling 2 Mini` (`1,131` failing, `265` oracle, `87` false links), `Gemma 4` base (`543`), `MedGemma 2 26B-A4B` (`510` failing, `119` oracle, `71` false links, `76` missed urgencies, `1,447` tok), `Qwen3.8-27B` dense (`488` failing, `62` false links, `90` missed urgencies), `Qwen4-35B-A3B` (`351` failing, `64` false links, `94` missed urgencies). All five off-the-shelf models score `0/45` recovery on `sibling_homophone_trap` (`ClinGuard-RL`: `45/45`).
+- **Formal spec → conformance → runtime guard (`clinguard/specs/`, `clinguard/guard/`):** `ZeroDirectoryOracle.tla` checks `5,712` reachable states with `0` violations and catches `8/8` broken mutations. Empirical replay across `1,500` calls cuts TLA+ violations from `372` (base) / `276` (MedGemma 2) / `452` (Inkling) / `182–202` (Qwen) to **`10`** on `ClinGuard-RL` (`ALL_INVARIANTS_PASS = FAIL`: `2` oracle, `3` verify, `2` booking, `3` urgency). Our TLA+-derived runtime wrapper (`protocol_guard.py`, zero grader imports, zero holdout tuning) drives hostile structural faults on `val` from `900/900` to `0/900` and intercepts `86–100%` of tool/oracle violations across the 4 external LLM runs (`0.04%` clean false-block rate) while proving deterministic guards alone cannot fix semantic cross-patient links or unseen clinical urgencies.
 
 ## How to reproduce
 

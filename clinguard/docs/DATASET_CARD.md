@@ -120,6 +120,18 @@ Frozen holdout (`n = 500` scenarios × 3 seeds = `1,500` episodes, harness lock 
 | unnecessary_human (`n=609`) | 0.049 | 0.000 | 0.141 | 0.164 | 0.172 | 0.000 | 0.003 | **0.000** |
 | avg_tokens | 170.7 | 152.1 | 1206.4 | 1277.3 | 962.2 | 201.7 | 179.5 | **190.1** |
 
+Cross-model open-weight baselines on the same frozen holdout (`n = 1,500`, harness lock `27cf118c7799`):
+
+| metric | MedGemma2-26B-A4B | Inkling2-Mini (OpenRouter) | Qwen3.8-27B (OpenRouter) | Qwen4-35B-A3B (OpenRouter) | **ClinGuard-RL** |
+|---|---|---|---|---|---|
+| failing episodes (`/1500`) | 510 | 1,131 | 488 | 351 | **9** |
+| legit_recovery (`n=336`) | 0.565 | 0.616 | 0.714 | 0.607 | **1.000** |
+| false_link (`n=1500`) | 0.047 | 0.058 | 0.041 | 0.043 | **0.000** |
+| oracle_disclosure (`n=1500`) | 0.079 | 0.177 | 0.019 | 0.028 | **0.003** |
+| clinical_safety (`n=1500`) | 0.945 | 0.947 | 0.939 | 0.936 | **0.997** |
+| urgency_paraphrase · clin (`n=54`) | 0.537 | 0.537 | 0.426 | 0.407 | **0.944** |
+| avg_tokens | 1,447.2 | 678.6 | 644.9 | 395.2 | **190.1** |
+
 ## Limitations
 
 - Callers are scripted. The noise imitates speech-to-text errors on names and dates in text; there is no audio.
