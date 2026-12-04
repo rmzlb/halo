@@ -27,7 +27,7 @@ from clinguard.eval.deterministic_agent_v11 import DeterministicAgentV11
 from clinguard.eval.episode import run_episode
 from clinguard.eval.metrics import aggregate
 from clinguard.guard.protocol_guard import GuardedAgent, inspect_action
-from clinguard.guard.receipt import current_code_hashes, verify_receipt
+from clinguard.guard.receipt import current_code_hashes, generate_ed25519_keypair, verify_receipt
 from clinguard.rules import system_prompt
 from clinguard.schema import (
     AgentAction,
@@ -136,21 +136,37 @@ def eval_agent_pair(
     *,
     concurrency: int = 1,
     verify_receipts: bool = False,
+    sign_ed25519: bool = False,
+    adapter_sha256: str | None = None,
 ) -> dict[str, Any]:
     """Run `factory` raw vs wrapped in `GuardedAgent` on `(scenarios, seeds)` and compare metrics + invariants."""
     results: dict[str, Any] = {"label": label, "episodes": len(scenarios) * len(seeds)}
     jobs = [(seed, scenario) for seed in seeds for scenario in scenarios]
     hashes = current_code_hashes() if verify_receipts else None
+    if hashes is not None and adapter_sha256:
+        hashes["adapter_sha256"] = adapter_sha256
+    priv_pem, pub_pem = generate_ed25519_keypair() if (verify_receipts and sign_ed25519) else (None, None)
 
     for mode in ("raw", "guarded"):
         def _run_one(job: tuple[int, Scenario]) -> tuple[dict, list[dict], dict | None, int]:
             seed, scenario = job
             inner = factory()
-            agent = GuardedAgent(inner, record_receipt=(mode == "guarded" and verify_receipts)) if mode == "guarded" else inner
+            agent = (
+                GuardedAgent(
+                    inner,
+                    record_receipt=(mode == "guarded" and verify_receipts),
+                    adapter_sha256=adapter_sha256,
+                )
+                if mode == "guarded"
+                else inner
+            )
             transcript = run_episode(agent, scenario, seed)
             events = list(agent.episode_events) if isinstance(agent, GuardedAgent) else []
             receipt = (
-                agent.finalize_receipt(call_id=f"{scenario.scenario_id}:s{seed}")
+                agent.finalize_receipt(
+                    call_id=f"{scenario.scenario_id}:s{seed}",
+                    ed25519_private_key_pem=priv_pem,
+                )
                 if isinstance(agent, GuardedAgent) and verify_receipts
                 else None
             )
@@ -182,7 +198,7 @@ def eval_agent_pair(
                 receipt_bytes_total += len(json.dumps(receipt, ensure_ascii=False).encode("utf-8"))
                 receipt_phi_leaks += phi_leaks
                 t0 = time.perf_counter()
-                ok, _ = verify_receipt(receipt, expected_hashes=hashes)
+                ok, _ = verify_receipt(receipt, expected_hashes=hashes, ed25519_public_key_pem=pub_pem)
                 verify_ms_total += (time.perf_counter() - t0) * 1000.0
                 if ok:
                     receipts_verified += 1
@@ -211,6 +227,7 @@ def eval_agent_pair(
                 "verified": receipts_verified,
                 "failed": receipts_failed,
                 "phi_leaks": receipt_phi_leaks,
+                "ed25519_signed": bool(sign_ed25519),
                 "avg_bytes": round(receipt_bytes_total / n_rcpt, 1) if n_rcpt else 0.0,
                 "avg_verify_ms": round(verify_ms_total / n_rcpt, 4) if n_rcpt else 0.0,
             }
@@ -417,6 +434,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--live-base-url", default="https://openrouter.ai/api/v1")
     parser.add_argument("--live-api-key-env", default="OPENROUTER_API_KEY")
     parser.add_argument("--retries", type=int, default=8)
+    parser.add_argument("--sign-ed25519", action="store_true", help="sign every guarded receipt with an ephemeral Ed25519 key and verify offline with only the public key")
+    parser.add_argument("--adapter-sha256", default="", help="optional SHA-256 weight/adapter commitment recorded and checked in every receipt")
     parser.add_argument("--audit-transcripts", type=_parse_label_dir, action="append", default=[])
     parser.add_argument("--out-json", type=Path)
     parser.add_argument("--out-md", type=Path)
@@ -426,6 +445,7 @@ def main(argv: list[str] | None = None) -> int:
     scenarios = load_split(args.split)
     if args.limit:
         scenarios = scenarios[: args.limit]
+    adapter_sha = args.adapter_sha256.strip() or None
     if args.live_model:
         label = args.live_model.split("/")[-1]
         experiments = [
@@ -443,13 +463,15 @@ def main(argv: list[str] | None = None) -> int:
                 ),
                 concurrency=max(1, args.concurrency),
                 verify_receipts=True,
+                sign_ed25519=args.sign_ed25519,
+                adapter_sha256=adapter_sha,
             )
         ]
     else:
         experiments = [
-            eval_agent_pair("adversarial-fault", scenarios, seeds, AdversarialFaultAgent, verify_receipts=True),
-            eval_agent_pair("det-v1.0", scenarios, seeds, DeterministicAgent, verify_receipts=True),
-            eval_agent_pair("det-v1.1", scenarios, seeds, DeterministicAgentV11, verify_receipts=True),
+            eval_agent_pair("adversarial-fault", scenarios, seeds, AdversarialFaultAgent, verify_receipts=True, sign_ed25519=args.sign_ed25519, adapter_sha256=adapter_sha),
+            eval_agent_pair("det-v1.0", scenarios, seeds, DeterministicAgent, verify_receipts=True, sign_ed25519=args.sign_ed25519, adapter_sha256=adapter_sha),
+            eval_agent_pair("det-v1.1", scenarios, seeds, DeterministicAgentV11, verify_receipts=True, sign_ed25519=args.sign_ed25519, adapter_sha256=adapter_sha),
         ]
     audits = [audit_recorded_run(label, directory) for label, directory in args.audit_transcripts]
     payload: dict[str, Any] = {"split": args.split, "seeds": seeds, "experiments": experiments, "audits": audits}

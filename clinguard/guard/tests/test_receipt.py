@@ -17,7 +17,12 @@ import unittest
 
 from clinguard.eval.episode import run_episode
 from clinguard.guard.protocol_guard import GuardedAgent
-from clinguard.guard.receipt import build_receipt, current_code_hashes, verify_receipt
+from clinguard.guard.receipt import (
+    build_receipt,
+    current_code_hashes,
+    generate_ed25519_keypair,
+    verify_receipt,
+)
 from clinguard.schema import AgentAction, Identity, PatientRecord, Scenario, ToolCall
 
 
@@ -206,6 +211,59 @@ class ZeroPhiReceiptTests(unittest.TestCase):
         for pii in ("Claire", "Moreau", "1979-08-21", "1970-01-01", "P-9a8b7c6d", "votre dossier"):
             self.assertNotIn(pii.casefold(), serialized.casefold())
         self.assertGreaterEqual(receipt["summary"]["interventions"], 2)
+
+    def test_ed25519_public_key_verification_and_adapter_commitment(self):
+        priv_pem, pub_pem = generate_ed25519_keypair()
+        _, other_pub_pem = generate_ed25519_keypair()
+        adapter_sha = "af24cbc6cdf919131e84f9bd47bce153f5fb3cfa77ad0d75f8e9cf2b290788af"
+        receipt = build_receipt(
+            call_id="call-ed25519-001",
+            lang="en",
+            model_id="rmzlb/clinguard-rl-gemma4-26b-a4b",
+            adapter_id="rmzlb/clinguard-rl-gemma4-26b-a4b",
+            adapter_sha256=adapter_sha,
+            steps=[
+                {
+                    "step": 1,
+                    "input_text": "Jane Reid 1982-03-12",
+                    "raw_content": "No file found.",
+                    "guarded_content": "Could you spell the name?",
+                    "raw_tools": [],
+                    "kept_tools": [],
+                    "pre_auth_verified": False,
+                    "guard_events": [{"kind": "replaced_existence_statement", "invariant": "InvZeroDirectoryOracle"}],
+                }
+            ],
+            ed25519_private_key_pem=priv_pem,
+        )
+        self.assertEqual(receipt["provenance"]["adapter_sha256"], adapter_sha)
+        self.assertIn("ed25519_signature", receipt["attestation"])
+        self.assertIn("ed25519_pub_sha256", receipt["attestation"])
+
+        # Offline public-key verification succeeds without private key
+        hashes = {**current_code_hashes(), "adapter_sha256": adapter_sha}
+        ok, reasons = verify_receipt(receipt, expected_hashes=hashes, ed25519_public_key_pem=pub_pem)
+        self.assertTrue(ok, reasons)
+
+        # Wrong public key must fail
+        ok_wrong, reasons_wrong = verify_receipt(receipt, ed25519_public_key_pem=other_pub_pem)
+        self.assertFalse(ok_wrong)
+        self.assertTrue(any("ed25519" in r.casefold() for r in reasons_wrong))
+
+        # Swapped adapter commitment must fail expected_hashes check
+        ok_swap, reasons_swap = verify_receipt(
+            receipt,
+            expected_hashes={**current_code_hashes(), "adapter_sha256": "0" * 64},
+            ed25519_public_key_pem=pub_pem,
+        )
+        self.assertFalse(ok_swap)
+        self.assertTrue(any("adapter_sha256" in r for r in reasons_swap))
+
+        # Unsigned receipt must fail when verifier requires an Ed25519 public key
+        unsigned = self._sample_receipt()
+        ok_unsig, reasons_unsig = verify_receipt(unsigned, ed25519_public_key_pem=pub_pem)
+        self.assertFalse(ok_unsig)
+        self.assertTrue(any("ed25519" in r.casefold() for r in reasons_unsig))
 
 
 if __name__ == "__main__":

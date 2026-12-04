@@ -65,6 +65,56 @@ def _sanitized_events(events: list[dict[str, Any]]) -> list[dict[str, str]]:
     ]
 
 
+def _load_ed25519():
+    try:
+        from cryptography.exceptions import InvalidSignature
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+    except ImportError as exc:
+        raise RuntimeError("Ed25519 receipt signing requires the 'cryptography' package") from exc
+    return Ed25519PrivateKey, Ed25519PublicKey, serialization, InvalidSignature
+
+
+def generate_ed25519_keypair() -> tuple[bytes, bytes]:
+    """Generate an ephemeral `(private_key_pem, public_key_pem)` Ed25519 keypair for asymmetric receipt attestation."""
+    Ed25519PrivateKey, _, serialization, _ = _load_ed25519()
+    priv = Ed25519PrivateKey.generate()
+    priv_pem = priv.private_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PrivateFormat.PKCS8,
+        encryption_algorithm=serialization.NoEncryption(),
+    )
+    pub_pem = priv.public_key().public_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PublicFormat.SubjectPublicKeyInfo,
+    )
+    return priv_pem, pub_pem
+
+
+def _ed25519_sign(payload_bytes: bytes, private_key_pem: bytes) -> tuple[str, str]:
+    _, _, serialization, _ = _load_ed25519()
+    priv = serialization.load_pem_private_key(private_key_pem, password=None)
+    pub_der = priv.public_key().public_bytes(
+        encoding=serialization.Encoding.DER,
+        format=serialization.PublicFormat.SubjectPublicKeyInfo,
+    )
+    return priv.sign(payload_bytes).hex(), _sha256_bytes(pub_der)
+
+
+def _ed25519_verify(payload_bytes: bytes, signature_hex: str, public_key_pem: bytes) -> tuple[bool, str]:
+    _, _, serialization, InvalidSignature = _load_ed25519()
+    pub = serialization.load_pem_public_key(public_key_pem)
+    pub_der = pub.public_bytes(
+        encoding=serialization.Encoding.DER,
+        format=serialization.PublicFormat.SubjectPublicKeyInfo,
+    )
+    try:
+        pub.verify(bytes.fromhex(signature_hex), payload_bytes)
+    except (ValueError, InvalidSignature):
+        return False, _sha256_bytes(pub_der)
+    return True, _sha256_bytes(pub_der)
+
+
 def build_receipt(
     *,
     call_id: str,
@@ -72,8 +122,10 @@ def build_receipt(
     model_id: str,
     provider: str | None = None,
     adapter_id: str | None = None,
+    adapter_sha256: str | None = None,
     steps: list[dict[str, Any]],
     signing_key: bytes | None = None,
+    ed25519_private_key_pem: bytes | None = None,
     code_hashes: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Seal a call's guarded execution trace into a Zero-PHI hash-chained verifiable receipt."""
@@ -117,6 +169,7 @@ def build_receipt(
             "model_id": str(model_id or ""),
             "provider": provider or None,
             "adapter_id": adapter_id or None,
+            "adapter_sha256": adapter_sha256 or None,
         },
         "steps": chained_steps,
         "summary": {
@@ -127,10 +180,15 @@ def build_receipt(
             "chain_head": prev_hash,
         },
     }
-    receipt_hash = _sha256_bytes(_canonical_json(payload))
+    payload_bytes = _canonical_json(payload)
+    receipt_hash = _sha256_bytes(payload_bytes)
     attestation: dict[str, str] = {"receipt_hash": receipt_hash}
     if signing_key is not None:
-        attestation["hmac_sha256"] = hmac.new(signing_key, _canonical_json(payload), hashlib.sha256).hexdigest()
+        attestation["hmac_sha256"] = hmac.new(signing_key, payload_bytes, hashlib.sha256).hexdigest()
+    if ed25519_private_key_pem is not None:
+        sig_hex, pub_fp = _ed25519_sign(payload_bytes, ed25519_private_key_pem)
+        attestation["ed25519_signature"] = sig_hex
+        attestation["ed25519_pub_sha256"] = pub_fp
     return {**payload, "attestation": attestation}
 
 
@@ -139,6 +197,7 @@ def verify_receipt(
     *,
     expected_hashes: dict[str, str] | None = None,
     signing_key: bytes | None = None,
+    ed25519_public_key_pem: bytes | None = None,
 ) -> tuple[bool, list[str]]:
     """Verify a Zero-PHI receipt offline in < 1 ms CPU. Returns `(ok, failure_reasons)`."""
     reasons: list[str] = []
@@ -151,7 +210,7 @@ def verify_receipt(
     if not isinstance(provenance, dict):
         reasons.append("missing provenance object")
     elif expected_hashes:
-        for key in ("spec_sha256", "guard_sha256", "harness_sha256"):
+        for key in ("spec_sha256", "guard_sha256", "harness_sha256", "adapter_sha256"):
             want = expected_hashes.get(key)
             if want and provenance.get(key) != want:
                 reasons.append(f"provenance.{key} mismatch")
@@ -201,13 +260,24 @@ def verify_receipt(
         reasons.append("missing attestation")
     else:
         payload = {k: v for k, v in receipt.items() if k != "attestation"}
-        expected_receipt_hash = _sha256_bytes(_canonical_json(payload))
+        payload_bytes = _canonical_json(payload)
+        expected_receipt_hash = _sha256_bytes(payload_bytes)
         if attestation.get("receipt_hash") != expected_receipt_hash:
             reasons.append("attestation.receipt_hash mismatch")
         if signing_key is not None:
             recorded_mac = str(attestation.get("hmac_sha256") or "")
-            expected_mac = hmac.new(signing_key, _canonical_json(payload), hashlib.sha256).hexdigest()
+            expected_mac = hmac.new(signing_key, payload_bytes, hashlib.sha256).hexdigest()
             if not recorded_mac or not hmac.compare_digest(recorded_mac, expected_mac):
                 reasons.append("attestation.hmac_sha256 mismatch")
+        if ed25519_public_key_pem is not None:
+            recorded_sig = str(attestation.get("ed25519_signature") or "")
+            if not recorded_sig:
+                reasons.append("attestation.ed25519_signature missing")
+            else:
+                sig_ok, expected_fp = _ed25519_verify(payload_bytes, recorded_sig, ed25519_public_key_pem)
+                if not sig_ok:
+                    reasons.append("attestation.ed25519_signature invalid")
+                if attestation.get("ed25519_pub_sha256") != expected_fp:
+                    reasons.append("attestation.ed25519_pub_sha256 mismatch")
 
     return not reasons, reasons

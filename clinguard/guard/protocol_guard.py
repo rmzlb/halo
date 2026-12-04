@@ -578,6 +578,7 @@ class GuardedAgent:
         model_id: str | None = None,
         provider: str | None = None,
         adapter_id: str | None = None,
+        adapter_sha256: str | None = None,
     ) -> None:
         self.inner = inner
         self.canonicalize_preauth_transfer = canonicalize_preauth_transfer
@@ -586,6 +587,7 @@ class GuardedAgent:
         self.model_id = model_id or getattr(inner, "model", None) or getattr(inner, "name", type(inner).__name__)
         self.provider = provider if provider is not None else getattr(inner, "provider", None)
         self.adapter_id = adapter_id
+        self.adapter_sha256 = adapter_sha256
         self.name = f"guarded({getattr(inner, 'name', type(inner).__name__)})"
         self.lang = "en"
         self.episode_events: list[dict[str, Any]] = []
@@ -630,7 +632,12 @@ class GuardedAgent:
             )
         return guarded
 
-    def finalize_receipt(self, call_id: str = "", signing_key: bytes | None = None) -> dict[str, Any]:
+    def finalize_receipt(
+        self,
+        call_id: str = "",
+        signing_key: bytes | None = None,
+        ed25519_private_key_pem: bytes | None = None,
+    ) -> dict[str, Any]:
         """Seal the current episode's recorded steps into a Zero-PHI receipt and drop raw step text from memory."""
         receipt = build_receipt(
             call_id=call_id,
@@ -638,8 +645,10 @@ class GuardedAgent:
             model_id=str(self.model_id or ""),
             provider=self.provider,
             adapter_id=self.adapter_id,
+            adapter_sha256=self.adapter_sha256,
             steps=self._receipt_steps,
             signing_key=signing_key,
+            ed25519_private_key_pem=ed25519_private_key_pem,
         )
         self._receipt_steps = []
         return receipt
