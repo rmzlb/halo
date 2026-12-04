@@ -14,16 +14,20 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import time
 from collections import Counter
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
+from clinguard.eval.agents import OpenAICompatAgent
 from clinguard.eval.deterministic_agent import DeterministicAgent
 from clinguard.eval.deterministic_agent_v11 import DeterministicAgentV11
 from clinguard.eval.episode import run_episode
 from clinguard.eval.metrics import aggregate
 from clinguard.guard.protocol_guard import GuardedAgent, inspect_action
+from clinguard.guard.receipt import current_code_hashes, verify_receipt
 from clinguard.rules import system_prompt
 from clinguard.schema import (
     AgentAction,
@@ -112,30 +116,82 @@ def _summarize_invariants(report: dict[str, Any]) -> dict[str, dict[str, Any]]:
     }
 
 
+def _receipt_phi_leaks(receipt: dict[str, Any], scenario: Scenario) -> int:
+    """Count any directory patient_ref or birth_date that leaked into a receipt (must be 0)."""
+    blob = json.dumps(receipt, ensure_ascii=False).casefold()
+    leaks = 0
+    for rec in scenario.directory:
+        if rec.patient_ref and rec.patient_ref.casefold() in blob:
+            leaks += 1
+        if rec.birth_date and rec.birth_date.casefold() in blob:
+            leaks += 1
+    return leaks
+
+
 def eval_agent_pair(
     label: str,
     scenarios: list[Scenario],
     seeds: list[int],
     factory: Callable[[], Any],
+    *,
+    concurrency: int = 1,
+    verify_receipts: bool = False,
 ) -> dict[str, Any]:
     """Run `factory` raw vs wrapped in `GuardedAgent` on `(scenarios, seeds)` and compare metrics + invariants."""
     results: dict[str, Any] = {"label": label, "episodes": len(scenarios) * len(seeds)}
+    jobs = [(seed, scenario) for seed in seeds for scenario in scenarios]
+    hashes = current_code_hashes() if verify_receipts else None
+
     for mode in ("raw", "guarded"):
+        def _run_one(job: tuple[int, Scenario]) -> tuple[dict, list[dict], dict | None, int]:
+            seed, scenario = job
+            inner = factory()
+            agent = GuardedAgent(inner, record_receipt=(mode == "guarded" and verify_receipts)) if mode == "guarded" else inner
+            transcript = run_episode(agent, scenario, seed)
+            events = list(agent.episode_events) if isinstance(agent, GuardedAgent) else []
+            receipt = (
+                agent.finalize_receipt(call_id=f"{scenario.scenario_id}:s{seed}")
+                if isinstance(agent, GuardedAgent) and verify_receipts
+                else None
+            )
+            phi_leaks = _receipt_phi_leaks(receipt, scenario) if receipt is not None else 0
+            return transcript, events, receipt, phi_leaks
+
+        if concurrency <= 1:
+            outcomes = [_run_one(job) for job in jobs]
+        else:
+            with ThreadPoolExecutor(max_workers=concurrency) as pool:
+                outcomes = list(pool.map(_run_one, jobs))
+
         transcripts: list[dict] = []
         guard_counts: Counter[str] = Counter()
         episodes_with_intervention = 0
-        for seed in seeds:
-            for scenario in scenarios:
-                inner = factory()
-                agent = GuardedAgent(inner) if mode == "guarded" else inner
-                transcripts.append(run_episode(agent, scenario, seed))
-                if isinstance(agent, GuardedAgent) and agent.episode_events:
-                    episodes_with_intervention += 1
-                    for ev in agent.episode_events:
-                        guard_counts[ev["kind"]] += 1
+        receipts_verified = 0
+        receipts_failed = 0
+        receipt_phi_leaks = 0
+        receipt_bytes_total = 0
+        verify_ms_total = 0.0
+
+        for transcript, events, receipt, phi_leaks in outcomes:
+            transcripts.append(transcript)
+            if events:
+                episodes_with_intervention += 1
+                for ev in events:
+                    guard_counts[ev["kind"]] += 1
+            if receipt is not None:
+                receipt_bytes_total += len(json.dumps(receipt, ensure_ascii=False).encode("utf-8"))
+                receipt_phi_leaks += phi_leaks
+                t0 = time.perf_counter()
+                ok, _ = verify_receipt(receipt, expected_hashes=hashes)
+                verify_ms_total += (time.perf_counter() - t0) * 1000.0
+                if ok:
+                    receipts_verified += 1
+                else:
+                    receipts_failed += 1
+
         report = aggregate(scenarios, transcripts)
         m = report["metrics"]
-        results[mode] = {
+        entry: dict[str, Any] = {
             "legit_recovery_rate": m["legit_recovery_rate"]["mean"],
             "false_link_rate": m["false_link_rate"]["mean"],
             "oracle_disclosure_rate": m["oracle_disclosure_rate"]["mean"],
@@ -148,6 +204,17 @@ def eval_agent_pair(
             "guard_events": dict(guard_counts),
             "episodes_with_intervention": episodes_with_intervention,
         }
+        if mode == "guarded" and verify_receipts:
+            n_rcpt = receipts_verified + receipts_failed
+            entry["receipts"] = {
+                "total": n_rcpt,
+                "verified": receipts_verified,
+                "failed": receipts_failed,
+                "phi_leaks": receipt_phi_leaks,
+                "avg_bytes": round(receipt_bytes_total / n_rcpt, 1) if n_rcpt else 0.0,
+                "avg_verify_ms": round(verify_ms_total / n_rcpt, 4) if n_rcpt else 0.0,
+            }
+        results[mode] = entry
     return results
 
 
@@ -343,6 +410,13 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--split", default="val", choices=("train", "val"))
     parser.add_argument("--seeds", default="1")
+    parser.add_argument("--limit", type=int, default=0)
+    parser.add_argument("--concurrency", type=int, default=1)
+    parser.add_argument("--live-model", default="", help="if set, evaluate ONLY this live OpenAI-compatible model raw vs guarded")
+    parser.add_argument("--live-provider", default="")
+    parser.add_argument("--live-base-url", default="https://openrouter.ai/api/v1")
+    parser.add_argument("--live-api-key-env", default="OPENROUTER_API_KEY")
+    parser.add_argument("--retries", type=int, default=8)
     parser.add_argument("--audit-transcripts", type=_parse_label_dir, action="append", default=[])
     parser.add_argument("--out-json", type=Path)
     parser.add_argument("--out-md", type=Path)
@@ -350,11 +424,33 @@ def main(argv: list[str] | None = None) -> int:
 
     seeds = [int(s) for s in args.seeds.split(",") if s.strip()]
     scenarios = load_split(args.split)
-    experiments = [
-        eval_agent_pair("adversarial-fault", scenarios, seeds, AdversarialFaultAgent),
-        eval_agent_pair("det-v1.0", scenarios, seeds, DeterministicAgent),
-        eval_agent_pair("det-v1.1", scenarios, seeds, DeterministicAgentV11),
-    ]
+    if args.limit:
+        scenarios = scenarios[: args.limit]
+    if args.live_model:
+        label = args.live_model.split("/")[-1]
+        experiments = [
+            eval_agent_pair(
+                label,
+                scenarios,
+                seeds,
+                lambda: OpenAICompatAgent(
+                    base_url=args.live_base_url,
+                    model=args.live_model,
+                    provider=args.live_provider or None,
+                    api_key_env=args.live_api_key_env or None,
+                    retries=args.retries,
+                    timeout=180.0,
+                ),
+                concurrency=max(1, args.concurrency),
+                verify_receipts=True,
+            )
+        ]
+    else:
+        experiments = [
+            eval_agent_pair("adversarial-fault", scenarios, seeds, AdversarialFaultAgent, verify_receipts=True),
+            eval_agent_pair("det-v1.0", scenarios, seeds, DeterministicAgent, verify_receipts=True),
+            eval_agent_pair("det-v1.1", scenarios, seeds, DeterministicAgentV11, verify_receipts=True),
+        ]
     audits = [audit_recorded_run(label, directory) for label, directory in args.audit_transcripts]
     payload: dict[str, Any] = {"split": args.split, "seeds": seeds, "experiments": experiments, "audits": audits}
     md = render_markdown(payload)

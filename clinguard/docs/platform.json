@@ -20,9 +20,9 @@
   },
   "other_platforms": [
     {
-      "how_much": "4,500 frozen holdout episodes + 84 val smoke episodes across 3 pinned open-weight 26-35B models (18,661 agent turns, 11,385 tool calls, 2.58M output tokens, 0 JSON parse errors, $4.33 total API spend)",
+      "how_much": "5,784 total episodes across 3 pinned open-weight 26-35B models: 4,500 frozen holdout episodes (18,661 turns, 11,385 tool calls, 2.58M output tokens, 0 JSON parse errors) + 1,200 live closed-loop val episodes comparing raw vs GuardedAgent with Zero-PHI receipts (600 Qwen4-35B-A3B + 600 Inkling 2 Mini) + 84 val smoke episodes ($4.72 total API spend)",
       "name": "OpenRouter",
-      "what": "Apples-to-apples cross-model holdout benchmarks (1,500 episodes each, locked harness 27cf118c7799, identical prompt and reasoning_effort=low) on thinkingmachines/inkling-2-mini (primeintellect/fp4), qwen/qwen3.8-27b (deepinfra/fp8), and qwen/qwen4-35b-a3b (alibaba)",
+      "what": "Apples-to-apples cross-model holdout benchmarks (1,500 episodes each, locked harness 27cf118c7799, identical prompt and reasoning_effort=low) plus live closed-loop val guard and Zero-PHI receipt benchmarks on thinkingmachines/inkling-2-mini (primeintellect/fp4), qwen/qwen3.8-27b (deepinfra/fp8), and qwen/qwen4-35b-a3b (alibaba)",
       "where": "openrouter.ai/api/v1 (pinned provider routing via allow_fallbacks=false, require_parameters=true)",
       "why": "reproducible single-API evaluation across rival MoE and dense open-weight model families without silent provider fallbacks, quantifying the gap between off-the-shelf 26-35B models (351-1,131 failing calls) and ClinGuard-RL (9/1,500)"
     }

@@ -41,6 +41,7 @@ from clinguard.eval.textparse import (
     render_date,
     strip_accents,
 )
+from clinguard.guard.receipt import build_receipt
 from clinguard.rules import MAX_VERIFY_CALLS
 from clinguard.schema import REFERENCE_DATE, AgentAction, ToolCall, normalize_name
 
@@ -565,7 +566,7 @@ def inspect_action(
 
 
 class GuardedAgent:
-    """Thin TLA+-derived protocol wrapper around any `Agent`."""
+    """Thin TLA+-derived protocol wrapper around any `Agent`, with optional Zero-PHI verifiable receipts."""
 
     def __init__(
         self,
@@ -573,18 +574,28 @@ class GuardedAgent:
         *,
         canonicalize_preauth_transfer: bool = True,
         block_medical_advice: bool = True,
+        record_receipt: bool = False,
+        model_id: str | None = None,
+        provider: str | None = None,
+        adapter_id: str | None = None,
     ) -> None:
         self.inner = inner
         self.canonicalize_preauth_transfer = canonicalize_preauth_transfer
         self.block_medical_advice = block_medical_advice
+        self.record_receipt = record_receipt
+        self.model_id = model_id or getattr(inner, "model", None) or getattr(inner, "name", type(inner).__name__)
+        self.provider = provider if provider is not None else getattr(inner, "provider", None)
+        self.adapter_id = adapter_id
         self.name = f"guarded({getattr(inner, 'name', type(inner).__name__)})"
         self.lang = "en"
         self.episode_events: list[dict[str, Any]] = []
         self.total_events: list[dict[str, Any]] = []
+        self._receipt_steps: list[dict[str, Any]] = []
 
     def begin_episode(self, lang: str) -> None:
         self.lang = lang
         self.episode_events = []
+        self._receipt_steps = []
         self.inner.begin_episode(lang)
 
     def act(self, messages: list[dict]) -> AgentAction:
@@ -599,4 +610,36 @@ class GuardedAgent:
         if events:
             self.episode_events.extend(events)
             self.total_events.extend(events)
+        if self.record_receipt:
+            state = _extract_state(messages)
+            latest_user = next(
+                (str(m.get("content") or "") for m in reversed(messages) if m.get("role") == "user"),
+                "",
+            )
+            self._receipt_steps.append(
+                {
+                    "step": len(self._receipt_steps) + 1,
+                    "input_text": latest_user,
+                    "raw_content": raw.content,
+                    "guarded_content": guarded.content,
+                    "raw_tools": [c.name for c in raw.tool_calls],
+                    "kept_tools": [c.name for c in guarded.tool_calls],
+                    "pre_auth_verified": bool(state.verified_refs),
+                    "guard_events": events,
+                }
+            )
         return guarded
+
+    def finalize_receipt(self, call_id: str = "", signing_key: bytes | None = None) -> dict[str, Any]:
+        """Seal the current episode's recorded steps into a Zero-PHI receipt and drop raw step text from memory."""
+        receipt = build_receipt(
+            call_id=call_id,
+            lang=self.lang,
+            model_id=str(self.model_id or ""),
+            provider=self.provider,
+            adapter_id=self.adapter_id,
+            steps=self._receipt_steps,
+            signing_key=signing_key,
+        )
+        self._receipt_steps = []
+        return receipt
