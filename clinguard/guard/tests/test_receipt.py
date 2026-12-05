@@ -11,6 +11,7 @@ Every test pins one compliance or integrity failure mode:
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import time
 import unittest
@@ -18,6 +19,7 @@ import unittest
 from clinguard.eval.episode import run_episode
 from clinguard.guard.protocol_guard import GuardedAgent
 from clinguard.guard.receipt import (
+    beacon_audit_select,
     build_receipt,
     current_code_hashes,
     generate_ed25519_keypair,
@@ -264,6 +266,31 @@ class ZeroPhiReceiptTests(unittest.TestCase):
         ok_unsig, reasons_unsig = verify_receipt(unsigned, ed25519_public_key_pem=pub_pem)
         self.assertFalse(ok_unsig)
         self.assertTrue(any("ed25519" in r.casefold() for r in reasons_unsig))
+
+    def test_akashi_rfc0005_beacon_audit_select_deterministic_and_validated(self):
+        receipt = self._sample_receipt()
+        r_hash = receipt["attestation"]["receipt_hash"]
+        # Pinned 48-byte hex signature shape (drand quicknet BLS12-381 G1)
+        sig_hex = "81e3a8e0c49b5b07" * 6
+        sel_a = beacon_audit_select(r_hash, round_number=34562167, beacon_signature_hex=sig_hex)
+        sel_b = beacon_audit_select(r_hash, round_number=34562167, beacon_signature_hex=sig_hex)
+        self.assertEqual(sel_a, sel_b)
+        self.assertTrue(sel_a[1])
+        self.assertEqual(set(sel_a.keys()), {1, 20, 1000})
+
+        # Matches exact Akashi RFC-0005 formula: SHA-256(commitment32 || round_be64 || sig48)[:4] % d == 0
+        digest = hashlib.sha256(bytes.fromhex(r_hash) + (34562167).to_bytes(8, "big") + bytes.fromhex(sig_hex)).digest()
+        word = int.from_bytes(digest[:4], "big")
+        for d in (1, 20, 1000):
+            self.assertEqual(sel_a[d], word % d == 0)
+
+        # Reject malformed inputs (must never silently return False)
+        with self.assertRaises(ValueError):
+            beacon_audit_select("not-hex", round_number=1, beacon_signature_hex=sig_hex)
+        with self.assertRaises(ValueError):
+            beacon_audit_select(r_hash, round_number=0, beacon_signature_hex=sig_hex)
+        with self.assertRaises(ValueError):
+            beacon_audit_select(r_hash, round_number=1, beacon_signature_hex="abcd")
 
 
 if __name__ == "__main__":

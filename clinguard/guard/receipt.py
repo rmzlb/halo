@@ -17,6 +17,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import re
 import secrets
 from collections import Counter
 from typing import Any
@@ -25,6 +26,9 @@ from clinguard.schema import PACKAGE_DIR
 
 RECEIPT_SCHEMA = "clinguard.zero_phi_receipt.v1"
 GENESIS_HASH = "0" * 64
+DRAND_QUICKNET_CHAIN_HASH = "52db9ba70e0cc0f6eaf7803dd07447a1f5477735fd3f661792ba94600c84e971"
+_HEX_32_RE = re.compile(r"^[0-9a-f]{64}$")
+_HEX_48_RE = re.compile(r"^[0-9a-f]{96}$")
 SPEC_PATH = PACKAGE_DIR / "specs" / "ZeroDirectoryOracle.tla"
 GUARD_PATH = PACKAGE_DIR / "guard" / "protocol_guard.py"
 HARNESS_LOCK_PATH = PACKAGE_DIR / "eval" / "EVAL_HARNESS_LOCK.json"
@@ -281,3 +285,35 @@ def verify_receipt(
                     reasons.append("attestation.ed25519_pub_sha256 mismatch")
 
     return not reasons, reasons
+
+
+def beacon_audit_select(
+    receipt_hash_hex: str,
+    *,
+    round_number: int,
+    beacon_signature_hex: str,
+    divisors: tuple[int, ...] = (1, 20, 1000),
+) -> dict[int, bool]:
+    """Deterministic post-delivery audit sampling compatible with Lucid Computing's Akashi RFC-0005.
+
+    Given a 32-byte receipt commitment and an authenticated 48-byte drand quicknet round signature
+    (chain `DRAND_QUICKNET_CHAIN_HASH`), computes:
+        word = uint32_be(SHA-256(commitment || uint64_be(round_number) || beacon_signature)[:4])
+        selected[d] = (word % d == 0)
+    so any independent auditor recomputes the exact same 1-in-20 / 1-in-1000 audit sample with zero PHI.
+    """
+    if not isinstance(receipt_hash_hex, str) or not _HEX_32_RE.fullmatch(receipt_hash_hex):
+        raise ValueError("receipt_hash_hex must be 64 lowercase hex characters (32 bytes)")
+    if type(round_number) is not int or not 0 < round_number < (1 << 64):
+        raise ValueError("round_number must be a positive uint64")
+    if not isinstance(beacon_signature_hex, str) or not _HEX_48_RE.fullmatch(beacon_signature_hex):
+        raise ValueError("beacon_signature_hex must be 96 lowercase hex characters (48-byte drand G1 signature)")
+    if not divisors or any(type(d) is not int or d <= 0 for d in divisors):
+        raise ValueError("divisors must be positive integers")
+    digest = hashlib.sha256(
+        bytes.fromhex(receipt_hash_hex)
+        + round_number.to_bytes(8, "big")
+        + bytes.fromhex(beacon_signature_hex)
+    ).digest()
+    word = int.from_bytes(digest[:4], "big")
+    return {d: (word % d == 0) for d in divisors}
