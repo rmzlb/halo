@@ -71,9 +71,12 @@ def _sanitized_events(events: list[dict[str, Any]]) -> list[dict[str, str]]:
 
 def _load_ed25519():
     try:
-        from cryptography.exceptions import InvalidSignature
-        from cryptography.hazmat.primitives import serialization
-        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+        from cryptography.exceptions import InvalidSignature  # noqa: PLC0415 - optional signing dependency
+        from cryptography.hazmat.primitives import serialization  # noqa: PLC0415 - optional signing dependency
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import (  # noqa: PLC0415 - optional signing dependency
+            Ed25519PrivateKey,
+            Ed25519PublicKey,
+        )
     except ImportError as exc:
         raise RuntimeError("Ed25519 receipt signing requires the 'cryptography' package") from exc
     return Ed25519PrivateKey, Ed25519PublicKey, serialization, InvalidSignature

@@ -386,10 +386,7 @@ def _has_ungrounded_datetime(text: str, state: _ConversationState) -> bool:
     for readings in extract_date_mentions(text):
         if not any(iso in grounded_dates for iso in readings):
             return True
-    for readings in extract_time_mentions(text):
-        if not any(stamp in returned_times for stamp in readings):
-            return True
-    return False
+    return any(returned_times.isdisjoint(readings) for readings in extract_time_mentions(text))
 
 
 def _contains_patient_ref(text: str, verified_refs: set[str]) -> bool:

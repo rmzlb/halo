@@ -148,13 +148,13 @@ def eval_agent_pair(
     priv_pem, pub_pem = generate_ed25519_keypair() if (verify_receipts and sign_ed25519) else (None, None)
 
     for mode in ("raw", "guarded"):
-        def _run_one(job: tuple[int, Scenario]) -> tuple[dict, list[dict], dict | None, int]:
+        def _run_one(job: tuple[int, Scenario], mode: str = mode) -> tuple[dict, list[dict], dict | None, int]:
             seed, scenario = job
             inner = factory()
             agent = (
                 GuardedAgent(
                     inner,
-                    record_receipt=(mode == "guarded" and verify_receipts),
+                    record_receipt=verify_receipts,
                     adapter_sha256=adapter_sha256,
                 )
                 if mode == "guarded"
