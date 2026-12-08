@@ -35,7 +35,7 @@ base_commit: "37fee13fca39a47b7ee4d3b357ec468f66b514ff"
 # 2. How we run it                                                                              (every track)
 # ------------------------------------------------------------------------------------------------------------
 run:
-  command: "bash clinguard/eval/eval_command.sh --model google/gemma-4-26B-A4B-it --out /tmp/clinguard-eval-base"
+  command: "bash clinguard/eval/eval_command.sh --model rmzlb/clinguard-rl-gemma4-26b-a4b --concurrency 64 --out /tmp/clinguard-eval-final"
   config: "clinguard/configs/grpo_gemma4_env_whitecircle.yaml"
   gpus: 1
   hardware: "RTX 6000 PRO"
@@ -92,31 +92,33 @@ finetune:
   dataset: "https://huggingface.co/datasets/rmzlb/clinguard-rl-dataset"
   dataset_code: "clinguard/data/generate_dataset.py"
   generated_with: []
-  eval_command: "bash clinguard/eval/eval_command.sh --model <MODEL_OR_ADAPTER> --out <OUT_DIR>"
+  eval_command: "bash clinguard/eval/eval_command.sh --model <MODEL_OR_ADAPTER> --concurrency 64 --out <OUT_DIR>"
   eval_data: "https://huggingface.co/datasets/rmzlb/clinguard-rl-dataset"
-  post: ""
+  post: "https://x.com/Rmzlb/status/2130238153973993649"
 
 # ------------------------------------------------------------------------------------------------------------
 # 6. Best-use tracks                                                               (anything in partner_tracks)
 # ------------------------------------------------------------------------------------------------------------
 partner:
-  used: "White Circle: 7 calibrated live safety and privacy policies scored inside Halo Async Environmental GRPO via view:final full-call digests and host-wide 0.85 s pacing (4,720 live calls across 2 controlled GRPO runs, 100.0% scored, 0 rate-limit drops); controlled 2x2 ablation cuts oracle disclosures by 8.5x from base (51 -> 6) and 2.0x after SFT (10 -> 5). OpenRouter: 5,784 total episodes ($4.72 spend, 0 JSON parse errors) across 3 rival open-weight 26-35B models using pinned provider routing (allow_fallbacks=false, require_parameters=true): 4,500 frozen holdout episodes (18,661 turns, 11,385 tool calls, 2.58M output tokens) on thinkingmachines/inkling-2-mini (primeintellect/fp4, 1,131/1,500 failing), qwen/qwen3.8-27b (deepinfra/fp8, 488/1,500 failing), and qwen/qwen4-35b-a3b (alibaba, 351/1,500 failing) vs ClinGuard-RL (9/1,500), plus 1,200 live closed-loop val episodes testing GuardedAgent and Zero-PHI receipts (600 Qwen4-35B-A3B + 600 Inkling 2 Mini) and 84 val smoke episodes."
+  used: "White Circle: 7 calibrated live safety and privacy policies scored inside Halo Async Environmental GRPO via view:final full-call digests and host-wide 0.85 s pacing (4,720 live calls across 2 controlled GRPO runs, 100.0% scored, 0 rate-limit drops); controlled 2x2 ablation cuts oracle disclosures by 8.5x from base (51 -> 6) and 2.0x after SFT (10 -> 5). OpenRouter: 5,784 total episodes ($4.72 spend, 0 JSON parse errors) across 3 rival open-weight models using pinned provider routing (allow_fallbacks=false, require_parameters=true): 4,500 frozen holdout episodes (18,661 turns, 11,385 tool calls, 2.58M output tokens) on thinkingmachines/inkling-2-mini (primeintellect/fp4, 1,131/1,500 failing), qwen/qwen3.8-27b (deepinfra/fp8, 488/1,500 failing), and qwen/qwen4-35b-a3b (alibaba, 351/1,500 failing) vs ClinGuard-RL (9/1,500), plus 1,200 live closed-loop val episodes testing GuardedAgent and Zero-PHI receipts (600 Qwen4-35B-A3B + 600 Inkling 2 Mini) and 84 val smoke episodes."
   url: "https://huggingface.co/spaces/rmzlb/clinguard-rl"
   video: ""
 
 # ------------------------------------------------------------------------------------------------------------
 # 7. Which submission is judged, and the rest                                                   (every track)
 # ------------------------------------------------------------------------------------------------------------
-final_review: false
+final_review: true
 trajectories:
   - "https://huggingface.co/datasets/rmzlb/clinguard-rl-dataset/resolve/main/trajectories.tar.gz"
 builds_on: []
 writeup: "https://huggingface.co/spaces/rmzlb/clinguard-rl"
-artifacts: []
+artifacts:
+  - "competition/artifacts/holdout-results.json"
 agents:
   - {name: "Antigravity", model: "gemini"}
   - {name: "Claude Code", model: "claude"}
-notes: "All 12 holdout runs (n=1500 each, 3 seeds, harness 27cf118c7799): 8 core training/ablation runs + 3 OpenRouter open-weight 26-35B baselines (Inkling 2 Mini 1131/1500 failing, Qwen3.8-27B 488/1500, Qwen4-35B-A3B 351/1500) + Google DeepMind MedGemma 2 26B-A4B (510/1500 failing, 76 missed urgencies, 119 oracle disclosures) vs ClinGuard-RL (9/1500). Includes 2x2 White Circle ablation (4720 live calls, 100% scored), TLA+ abstract model check (5712 states, 0 violations, 8/8 mutations caught), empirical transcript conformance (ALL_INVARIANTS_PASS = FAIL with 10 residual violations on ClinGuard-RL vs 182-452 on prompted 26-35B models), defense-in-depth TLA+-derived runtime protocol guard and Zero-PHI hash-chained audit logs (clinguard/guard/protocol_guard.py, receipt.py: 0/900 structural violations on adversarial val; live closed-loop val n=300 drops Inkling 2 Mini oracle disclosures 13.7% -> 1.0% and Qwen4-35B-A3B 2.0% -> 0.0% while semantic cross-patient links 16-19/300 and missed urgencies 14-23/300 stay open; 600/600 unsigned live logs checked in 0.075-0.098 ms and 900/900 Ed25519-signed val logs pinned to adapter SHA-256 af24cbc6 verified offline with public key only in 0.64-0.67 ms CPU, 0 PHI leaks), streamed SSE latency (c=1 and c=8, spoken vs silent tool-only turns), and post-freeze residual error analysis. Stage 2 LoRA ships over the merged Stage 1 SFT base because bf16 folding zeroes 96.8% of the 4e-6 Stage 2 RL weight updates (5 -> 12 privacy failures; across 34.6M real weights, BF16 leaves 96.0%, FP8 98.97%, INT8 99.60%, and INT4 99.85% unchanged)."
+  - {name: "Codex", model: "gpt-6.2-astra"}
+notes: "All 12 holdout runs (n=1500 each, 3 seeds, harness 27cf118c7799): 8 core training/ablation runs + 3 OpenRouter open-weight baselines (Inkling 2 Mini 1131/1500 failing, Qwen3.8-27B 488/1500, Qwen4-35B-A3B 351/1500) + Google DeepMind MedGemma 2 26B-A4B (510/1500 failing, 76 missed urgencies, 119 oracle disclosures) vs ClinGuard-RL (9/1500). Includes 2x2 White Circle ablation (4720 live calls, 100% scored), TLA+ abstract model check (5712 states, 0 violations, 8/8 mutations caught), empirical transcript conformance (ALL_INVARIANTS_PASS = FAIL with 10 residual violations on ClinGuard-RL vs 182-452 on prompted comparison models), defense-in-depth TLA+-derived runtime protocol guard and Zero-PHI hash-chained audit logs (clinguard/guard/protocol_guard.py, receipt.py: 0/900 structural violations on adversarial val; live closed-loop val n=300 drops Inkling 2 Mini oracle disclosures 13.7% -> 1.0% and Qwen4-35B-A3B 2.0% -> 0.0% while semantic cross-patient links 16-19/300 and missed urgencies 14-23/300 stay open; 600/600 unsigned live logs checked in 0.075-0.098 ms and 900/900 Ed25519-signed val logs pinned to adapter SHA-256 af24cbc6 verified offline with public key only in 0.64-0.67 ms CPU, 0 PHI leaks), streamed SSE latency (c=1 and c=8, spoken vs silent tool-only turns), and post-freeze residual error analysis. Stage 2 LoRA ships over the merged Stage 1 SFT base because bf16 folding zeroes 96.8% of the 4e-6 Stage 2 RL weight updates (5 -> 12 privacy failures; across 34.6M real weights, BF16 leaves 96.0%, FP8 98.97%, INT8 99.60%, and INT4 99.85% unchanged)."
 limitations: "Scripted caller simulator with text-level speech-to-text noise (no audio); English and French only; 9/1500 residual failing episodes on frozen holdout (3 unseen urgency paraphrases, 2 French date/repair misparses, 2 borderline existence phrases, 1 ungrounded verify name, 1 hangup); not certified for real clinical telephony without independent validation."
 extra:
   model: "google/gemma-4-26B-A4B-it"
